@@ -1,6 +1,6 @@
 name: Release
 
-# Publier une version : git tag v1.0.0 && git push origin v1.0.0
+# Publier une version : pousser un tag vX.Y.Z, ou créer la release depuis la page GitHub.
 on:
   push:
     tags: ["v*"]
@@ -70,7 +70,11 @@ jobs:
         with:
           path: files
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" files/* --generate-notes
+      - name: Publier les fichiers, que la release existe déjà ou non
+        run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          gh release upload "$GITHUB_REF_NAME" files/* --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

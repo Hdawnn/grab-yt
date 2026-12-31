@@ -78,7 +78,7 @@ annulation arrête aussi ffmpeg, et une panne n'affecte pas les autres télécha
 viennent de leurs releases GitHub officielles et sont contrôlés par SHA-256.
 
 Publier une version : modifier `__version__` dans `src/ytdownloader/__init__.py`, puis pousser un
-tag `vX.Y.Z`. GitHub Actions construit et publie les exécutables.
+tag `vX.Y.Z` ou créer la release sur GitHub. GitHub Actions y ajoute les exécutables.
 
 ## Usage responsable
 
