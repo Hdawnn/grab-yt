@@ -22,11 +22,11 @@ cp "$app/_internal/ytdownloader/assets/icon.png" "$icon"
 cat > "$entry" <<EOF
 [Desktop Entry]
 Type=Application
-Name=GRAB-ytb
+Name=grab-yt
 Comment=Download videos and music
 Exec="$app/ytdownloader"
 Icon=ytdownloader
 Categories=AudioVideo;Network;
 StartupWMClass=ytdownloader
 EOF
-echo "Installed. Start GRAB-ytb from the applications menu."
+echo "Installed. Start grab-yt from the applications menu."

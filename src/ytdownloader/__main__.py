@@ -24,7 +24,7 @@ def main() -> int:
     app.setApplicationDisplayName(APP_NAME)
     app.setApplicationVersion(__version__)
     app.setDesktopFileName("ytdownloader")
-    app.setWindowIcon(QIcon(str(assets / "icon.png")))
+    app.setWindowIcon(QIcon(str(assets / "icon.ico")))
     apply_theme(app)
 
     location = QStandardPaths.StandardLocation
@@ -54,6 +54,8 @@ def _self_test(engine: Engine) -> int:
 
     from ytdownloader.core.engine import child_environment
 
+    if not QApplication.windowIcon().availableSizes():
+        raise RuntimeError("the icon could not be read")
     engine.install(engine.missing(), lambda *_: None)
     paths = engine.paths()
     suffix = ".exe" if sys.platform == "win32" else ""

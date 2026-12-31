@@ -19,7 +19,7 @@ if sys.platform == "win32":  # Windows shows this name in notifications and in t
     )
 
     numbers = (*map(int, version.split(".")), 0)
-    names = dict.fromkeys(("FileDescription", "ProductName"), "GRAB-ytb")
+    names = dict.fromkeys(("FileDescription", "ProductName"), "grab-yt")
     # Without FileVersion, .NET programs ignore every other field.
     names |= dict.fromkeys(("FileVersion", "ProductVersion"), version)
     strings = [StringStruct(key, value) for key, value in names.items()]

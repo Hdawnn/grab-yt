@@ -1,4 +1,6 @@
-# GRAB-ytb
+<img src="src/ytdownloader/assets/icon.png" width="96" alt="">
+
+# grab-yt
 
 Desktop app for Windows and Linux that downloads videos and music from YouTube, YouTube Music and
 the other sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp).
@@ -7,32 +9,33 @@ the other sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
 | System | File |
 | --- | --- |
-| **Windows 10/11** | **[Download the installer](https://github.com/Hdawnn/GRAB-ytb/releases/latest/download/ytdownloader-windows-x64-setup.exe)** |
-| Windows, without installing | [Portable ZIP](https://github.com/Hdawnn/GRAB-ytb/releases/latest/download/ytdownloader-windows-x64-portable.zip) |
-| Linux x64 | [tar.gz archive](https://github.com/Hdawnn/GRAB-ytb/releases/latest/download/ytdownloader-linux-x64.tar.gz) |
+| **Windows 10/11** | **[Download the installer](../../releases/latest/download/grab-yt-windows-x64-setup.exe)** |
+| Windows, without installing | [Portable ZIP](../../releases/latest/download/grab-yt-windows-x64-portable.zip) |
+| Linux x64 | [tar.gz archive](../../releases/latest/download/grab-yt-linux-x64.tar.gz) |
 
-These links always point to the [latest release](https://github.com/Hdawnn/GRAB-ytb/releases/latest). The repository is private, so sign in to
-GitHub first; otherwise the links show a 404 page.
+These links always point to the [latest release](../../releases/latest). The
+repository is private, so sign in to GitHub first; otherwise the links show a 404 page.
 
 ### Install on Windows
 
 1. Download the installer above and open it from your *Downloads* folder.
 2. If SmartScreen shows a warning, choose *More info > Run anyway*: the file is not signed.
-3. Follow the steps, then start **GRAB-ytb** from the Start menu.
+3. Follow the steps, then start **grab-yt** from the Start menu.
 4. On first launch, wait for the tools to download (about 150 MB, then 500 MB on disk).
 
 ### Update to a new version
 
 The app does not update itself. Close it, download the installer again and run it: it replaces the
-old version and keeps your settings. **Do not uninstall first.** The version you have is shown at
-the bottom of *Settings*. Only yt-dlp, the download engine, updates automatically.
+old version, including one installed as GRAB-ytb, and keeps your settings. **Do not uninstall
+first.** The version you have is shown at the bottom of *Settings*. Only yt-dlp, the download
+engine, updates automatically.
 
 ### Install on Linux
 
 Requires glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40…). Run the same command to update.
 
 ```bash
-tar xzf ytdownloader-linux-x64.tar.gz && ./install.sh
+tar xzf grab-yt-linux-x64.tar.gz && ./install.sh
 ```
 
 An ffmpeg already installed on the system is reused.

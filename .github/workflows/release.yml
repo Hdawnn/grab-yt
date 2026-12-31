@@ -34,7 +34,7 @@ jobs:
         run: |
           QT_QPA_PLATFORM=offscreen dist/ytdownloader/ytdownloader --self-test
           cp packaging/install.sh dist/
-          tar -C dist -czf dist/ytdownloader-linux-x64.tar.gz ytdownloader install.sh
+          tar -C dist -czf dist/grab-yt-linux-x64.tar.gz ytdownloader install.sh
 
       - name: Check and package (Windows)
         if: runner.os == 'Windows'
@@ -43,14 +43,14 @@ jobs:
           $ErrorActionPreference = "Stop"
           $check = Start-Process dist/ytdownloader/ytdownloader.exe --self-test -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw "The executable failed its self-test" }
-          Compress-Archive dist/ytdownloader dist/ytdownloader-windows-x64-portable.zip
+          Compress-Archive dist/ytdownloader dist/grab-yt-windows-x64-portable.zip
           choco install innosetup -y --no-progress
           $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Select-Object -First 1
           $version = python -c "import ytdownloader; print(ytdownloader.__version__)"
           & $iscc.FullName "/DAppVersion=$version" packaging\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "The installer could not be built" }
 
-      - name: Install over 1.0.0, run, uninstall (Windows)
+      - name: Install over 1.2.0, run, uninstall (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -61,27 +61,45 @@ jobs:
             $process = Start-Process $file $arguments -Wait -PassThru
             if ($process.ExitCode -ne 0) { throw "$file exited with $($process.ExitCode)" }
           }
-          $setup = "ytdownloader-windows-x64-setup.exe"
+          $old = "ytdownloader-windows-x64-setup.exe"
+          $setup = "grab-yt-windows-x64-setup.exe"
           $silent = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
-          $app = "$env:LOCALAPPDATA\Programs\GRAB-ytb"
-          gh release download v1.0.0 --pattern $setup --dir previous
+          $app = "$env:LOCALAPPDATA\Programs\GRAB-ytb"  # an update stays where the app was
+          $menu = [Environment]::GetFolderPath("Programs")
+          $desktop = [Environment]::GetFolderPath("Desktop")
+          $settings = "$env:LOCALAPPDATA\ytdownloader\settings.json"
+          gh release download v1.2.0 --pattern $old --dir previous
           if ($LASTEXITCODE -ne 0) { throw "Could not download the previous version" }
-          Invoke-Checked "previous\$setup" $silent
+          Invoke-Checked "previous\$old" "$silent /TASKS=desktopicon"
+          foreach ($folder in $menu, $desktop) {
+            if (-not (Test-Path "$folder\GRAB-ytb.lnk")) { throw "No old shortcut in $folder" }
+          }
+          New-Item -Force $settings -Value '{"parallel_downloads": 5}' | Out-Null
           $before = (Get-FileHash "$app\ytdownloader.exe").Hash
           Invoke-Checked "dist\$setup" $silent
           if ((Get-FileHash "$app\ytdownloader.exe").Hash -eq $before) { throw "Not upgraded" }
+          foreach ($folder in $menu, $desktop) {
+            if (Test-Path "$folder\GRAB-ytb.lnk") { throw "Old shortcut left in $folder" }
+            if (-not (Test-Path "$folder\grab-yt.lnk")) { throw "No new shortcut in $folder" }
+          }
+          $listed = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* |
+            Where-Object DisplayName -match "grab-yt"
+          if (@($listed).Count -ne 1) { throw "Installed programs: $($listed.DisplayName)" }
           Invoke-Checked "$app\ytdownloader.exe" "--self-test"
           $name = (Get-Item "$app\ytdownloader.exe").VersionInfo.FileDescription
-          if ($name -ne "GRAB-ytb") { throw "Unexpected program name: $name" }
+          if ($name -ne "grab-yt") { throw "Unexpected program name: $name" }
           $window = Start-Process "$app\ytdownloader.exe" -PassThru
           Start-Sleep 8
           $window.Refresh()
           if ($window.HasExited) { throw "The app closed by itself" }
-          Write-Output "Window title: $($window.MainWindowTitle)"
+          if ($window.MainWindowTitle -ne "grab-yt") { throw "Title: $($window.MainWindowTitle)" }
           Stop-Process $window
           $window.WaitForExit()
           Invoke-Checked "$app\unins000.exe" $silent
-          Write-Output "Upgrade from 1.0.0, self-test and uninstall succeeded"
+          if ((Get-Content $settings -Raw) -notmatch '"parallel_downloads": 5') {
+            throw "The settings were lost"
+          }
+          Write-Output "Upgrade from 1.2.0, self-test and uninstall succeeded"
 
       - uses: actions/upload-artifact@v6
         with:
