@@ -7,6 +7,7 @@ from ytdownloader.core.media import (
     Collection,
     format_duration,
     format_size,
+    parse_queries,
     parse_query,
     parse_result,
 )
@@ -19,10 +20,13 @@ from ytdownloader.core.options import (
     download_command,
     format_args,
     output_template,
+    parse_clip,
     safe_folder_name,
+    unique_path,
 )
 from ytdownloader.core.progress import ProgressTracker
 from ytdownloader.core.settings import Settings
+from ytdownloader.core.store import History, JobRecord, load_queue, save_queue
 
 
 def option(args, name):
@@ -62,7 +66,7 @@ def test_invalid_format_is_rejected():
 
 
 def test_download_source(tmp_path):
-    common = ("--exec=x", DownloadOptions(), NetworkOptions(), tmp_path, tmp_path)
+    common = ("--exec=x", DownloadOptions(), NetworkOptions(), tmp_path)
     assert download_command(*common)[-2:] == ["--", "--exec=x"]  # never read as an option
     info = tmp_path / "info.json"
     reused = download_command(*common, info_file=info)
@@ -79,7 +83,56 @@ def test_cookie_file_wins_over_browser():
 
 def test_playlist_prefix_is_padded():
     assert output_template(DownloadOptions(), 7, 120).startswith("007 - ")
-    assert output_template(DownloadOptions()).startswith("%(title)")
+
+
+def test_file_names_are_clean_unless_asked_otherwise():
+    assert output_template(DownloadOptions()) == "%(title).150B.%(ext)s"
+    detailed = DownloadOptions(detailed_name=True)
+    assert output_template(detailed) == "%(title).150B (%(height)sp) [%(id)s].%(ext)s"
+    clip = output_template(DownloadOptions(clip=(80, 225)))
+    assert clip == "%(title).150B (1.20-3.45).%(ext)s"  # Windows forbids colons
+
+
+def test_unique_path_never_replaces_a_file(tmp_path):
+    assert unique_path(tmp_path, "a.b.mp4").name == "a.b.mp4"
+    (tmp_path / "a.b.mp4").touch()
+    assert unique_path(tmp_path, "a.b.mp4").name == "a.b (2).mp4"
+    (tmp_path / "a.b (2).mp4").touch()
+    assert unique_path(tmp_path, "a.b.mp4").name == "a.b (3).mp4"
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected", "text"),
+    [
+        ("1:20", "3:45", (80, 225), "1:20-3:45"),
+        ("", "90", (0, 90), "0:00-1:30"),
+        ("1:02:03", " ", (3723, None), "1:02:03-end"),
+        ("80.5", "1:30,25", (80.5, 90.25), "1:20.5-1:30.25"),
+    ],
+)
+def test_clip_times(start, end, expected, text):
+    options = DownloadOptions(clip=parse_clip(start, end))
+    assert options.clip == expected
+    assert options.label == f"MP4  ·  {text}"
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [("", ""), ("3:00", "2:00"), ("1", "1"), ("abc", ""), ("1:75", ""), ("-5", "")],
+)
+def test_clip_times_rejected(start, end):
+    with pytest.raises(ValueError):
+        parse_clip(start, end)
+
+
+def test_clip_drops_extras_timed_on_the_whole_video():
+    options = DownloadOptions(clip=(80, None), subtitles=("en",), skip_sponsors=True)
+    args = format_args(options)
+    assert option(args, "--download-sections") == "*80-inf"
+    for unwanted in ("--embed-chapters", "--embed-subs", "--sponsorblock-remove"):
+        assert unwanted not in args
+    with pytest.raises(ValueError, match="MP4"):
+        DownloadOptions(Kind.VIDEO, "mkv", clip=(1, 2))
 
 
 @pytest.mark.parametrize(
@@ -148,6 +201,12 @@ def test_other_queries(text, expected, is_channel):
     assert (query.url, query.is_channel, query.is_video) == (expected, is_channel, False)
 
 
+def test_several_links():
+    text = f"see {VIDEO},\nyoutu.be/aqz-KE-bpKQ https://vimeo.com/1; @x"
+    assert [q.url for q in parse_queries(text)] == [VIDEO, "https://vimeo.com/1"]
+    assert [q.url for q in parse_queries("lofi hip hop")] == ["ytsearch15:lofi hip hop"]
+
+
 @pytest.mark.parametrize("text", ["", "file:///etc/passwd", "ftp://x/y"])
 def test_parse_query_rejects(text):
     with pytest.raises(ValueError):
@@ -207,6 +266,27 @@ def test_single_track_steps_and_file():
     assert (tracker.filepath, tracker.fraction) == ("C:\\été\\a.mp3", 1.0)
 
 
+def test_clip_progress_comes_from_ffmpeg():
+    tracker = ProgressTracker()
+    line = "frame=  100 fps=0.0 q=-1.0 size=      80KiB time=00:01:05.50 bitrate=  82.0kbits/s"
+    assert tracker.feed(line)
+    assert tracker.fraction == 0  # length still unknown
+    tracker.feed('@@I ["v+a",NA,"T",60,71]')
+    tracker.feed(line)
+    assert tracker.fraction == 1.0
+    tracker = ProgressTracker()
+    tracker.feed('@@I ["v+a",NA,"T",60,191]')
+    tracker.feed(line)
+    assert tracker.fraction == 0.5
+
+
+def test_clip_beyond_the_end_is_explained():
+    tracker = ProgressTracker()
+    tracker.feed('@@I ["v+a",NA,"T",70,60]')
+    tracker.feed("ERROR: ffmpeg exited with code 234")
+    assert "after the end" in explain(tracker.error)
+
+
 def test_malformed_lines_are_plain_log():
     tracker = ProgressTracker()
     assert not tracker.feed("@@P broken")
@@ -243,3 +323,60 @@ def test_settings_survive_bad_content(tmp_path):
     assert Settings.load(path) == Settings()
     path.write_text(json.dumps({"parallel_downloads": 99, "rate_limit_kib": "a", "unknown": 1}))
     assert Settings.load(path) == Settings(parallel_downloads=8)
+
+
+# --- Queue and history --------------------------------------------------------------------------
+
+
+def record(tmp_path, **changes):
+    options = DownloadOptions(Kind.AUDIO, "mp3", 192, subtitles=("en",), clip=(1.5, None))
+    values = {
+        "url": "https://x.test/é",
+        "title": "Été",
+        "options": options,
+        "destination": tmp_path,
+        "token": "0123456789ab",
+        "state": "cancelled",
+        "fraction": 0.4,
+        "index": 3,
+        "total": 12,
+    }
+    return JobRecord(**{**values, **changes})
+
+
+def test_queue_round_trip(tmp_path):
+    path = tmp_path / "queue.json"
+    records = [record(tmp_path), record(tmp_path, options=DownloadOptions(), unchecked=True)]
+    save_queue(path, records)
+    assert load_queue(path) == records
+
+
+def test_queue_skips_damaged_entries(tmp_path):
+    path = tmp_path / "queue.json"
+    assert load_queue(path) == []
+    path.write_text("{broken")
+    assert load_queue(path) == []
+    good = record(tmp_path).to_dict()
+    damaged = [
+        None,
+        {},
+        {**good, "token": "../../home"},  # would be deleted with its folder
+        {**good, "url": "--exec=x"},
+        {**good, "state": "odd"},
+        {**good, "options": {**good["options"], "container": "exe"}},
+        {**good, "unknown": 1},
+    ]
+    path.write_text(json.dumps([*damaged, good]))
+    assert load_queue(path) == [record(tmp_path)]
+
+
+def test_history_only_trusts_existing_files(tmp_path):
+    history, file = History(tmp_path / "history.json"), tmp_path / "a.mp4"
+    key = ("https://x.test/1", DownloadOptions(), tmp_path)
+    file.touch()
+    history.add(key, file)
+    reloaded = History(tmp_path / "history.json")
+    assert reloaded.find(key) == file
+    assert reloaded.find((key[0], DownloadOptions(quality=720), tmp_path)) is None
+    file.unlink()
+    assert reloaded.find(key) is None

@@ -52,7 +52,11 @@ pip install . && ytdownloader
 - **Video**: MP4, MKV or WebM, up to 8K when the source offers it.
 - **Audio**: MP3 (128 to 320 kbps), M4A, Opus, FLAC, WAV or the original track.
 - **Playlists, channels and search**, with a list to pick from.
-- Parallel downloads that can be cancelled, then resumed where they stopped.
+- **Several links at once**: paste them all, separated by spaces or new lines.
+- **Clips**: download only a part of a video, for example from 1:20 to 3:45.
+- Parallel downloads that can be cancelled, then resumed where they stopped. The queue survives
+  closing the app and continues when it opens again.
+- A notification when everything is finished and you are in another window.
 - Metadata, thumbnail, chapters, subtitles and sponsored-segment removal.
 - yt-dlp updates itself, without reinstalling the app.
 
@@ -67,6 +71,14 @@ makes a larger file without restoring any detail.
 | Keep the best picture | MKV, best available |
 | Listen anywhere | MP3 |
 | Keep the best sound | Original |
+
+Files are named after the video. When the name is taken, a number is added: `Title (2).mp4`. An
+option in *Settings* adds the resolution and video ID. Repeating a download whose file is still
+there does nothing.
+
+Video clips are saved as MP4, the only format that can be cut at the exact time without
+re-encoding. They leave out chapters, subtitles and sponsor removal, which follow the timing of the
+whole video.
 
 If a video does not exist in the chosen resolution, the closest lower one is used.
 
@@ -92,7 +104,7 @@ ruff check . && ruff format .
 
 | Folder | Role |
 | --- | --- |
-| `src/ytdownloader/core` | Qt-free logic: queries, options, progress, errors, tools, settings |
+| `src/ytdownloader/core` | Qt-free logic: queries, options, progress, errors, tools, settings, saved queue |
 | `src/ytdownloader/ui` | Qt interface, processes and download queue |
 | `packaging` | PyInstaller, Windows installer, Linux install script |
 

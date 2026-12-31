@@ -22,10 +22,13 @@ OUTPUT_ARGS = (
     f"postprocess:{_STEP}[%(progress.status)j,%(progress.postprocessor)j]",
     "--print",
     f"before_dl:{_PLAN}[%(format_id)j,"
-    "%(requested_formats.:.{format_id,filesize,filesize_approx,tbr})j,%(title)j]",
+    "%(requested_formats.:.{format_id,filesize,filesize_approx,tbr})j,%(title)j,"
+    "%(section_start)j,%(section_end)j]",
     "--print",
     f"after_move:{_FILE}[%(filepath)j]",
 )
+
+_FFMPEG_TIME = re.compile(r"(?:frame|size)=.*\btime=(\d+):(\d\d):(\d\d(?:\.\d+)?)")
 
 _STEP_LABELS = {
     "Merger": "Merging video and audio",
@@ -60,6 +63,12 @@ class ProgressTracker:
     title: str = ""
     error: str = ""
     _weights: dict[str, float] = field(default_factory=dict)
+    _clip_length: float = 0.0
+
+    @property
+    def clip_out_of_range(self) -> bool:
+        """yt-dlp moves the end back to the end of the video, here before the start."""
+        return self._clip_length < 0
 
     def feed(self, line: str) -> bool:
         """Consume a line; return False when it is an ordinary log line."""
@@ -75,14 +84,31 @@ class ProgressTracker:
                 except (ValueError, TypeError):
                     return False
                 return True
+        if match := _FFMPEG_TIME.match(line):
+            # Clips are fetched by ffmpeg, which reports the position it has reached.
+            position = int(match[1]) * 3600 + int(match[2]) * 60 + float(match[3])
+            if self._clip_length > 0:
+                self.fraction = max(self.fraction, min(position / self._clip_length, 1.0))
+            return True
         if line.startswith("ERROR:"):
             self.error = line.removeprefix("ERROR:").strip()
+            if self.clip_out_of_range:
+                self.error = "The clip starts after the end of the video."
         elif "does not pass filter (!is_live)" in line:
             self.error = "live stream in progress"
         return False
 
-    def _on_plan(self, format_id: str | None, tracks: list[dict] | None, title: str = "") -> None:
+    def _on_plan(
+        self,
+        format_id: str | None,
+        tracks: list[dict] | None,
+        title: str | None = None,
+        clip_start: float | None = None,
+        clip_end: float | None = None,
+    ) -> None:
         self.title = title or ""
+        if clip_start is not None and clip_end is not None:
+            self._clip_length = clip_end - clip_start
         if not tracks:
             self._weights = {str(format_id): 1.0}
             return

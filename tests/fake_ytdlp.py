@@ -32,7 +32,8 @@ if reused:
 folders = [args[i + 1] for i, a in enumerate(args) if a == "-P"]
 home = Path(next(f for f in folders if f.startswith("home:"))[5:])
 temp = Path(next(f for f in folders if f.startswith("temp:"))[5:])
-temp.mkdir(parents=True, exist_ok=True)
+for folder in (home, temp):
+    folder.mkdir(parents=True, exist_ok=True)
 (temp / "track.part").write_text("x")
 tracks = '[{"format_id":"1","filesize":75},{"format_id":"2","filesize":25}]'
 print(f'@@I ["1+2",{tracks},"Real title"]', flush=True)
@@ -43,6 +44,8 @@ if "fail" in url:
     sys.exit(1)
 if "slow" in url and "lookupslow" not in url:
     time.sleep(60)
+if "same" in url:
+    url = "https://x.test/same"  # two different videos with one title
 time.sleep(0.2)
 target = home / f"{url.rsplit('/', 1)[-1].rsplit('=', 1)[-1]}.mp4"
 target.write_text("video")

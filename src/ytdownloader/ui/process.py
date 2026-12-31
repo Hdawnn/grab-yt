@@ -14,6 +14,7 @@ from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
 
 from ..core.engine import child_environment
 from ..core.media import Collection, Media, parse_result
+from ..core.options import NetworkOptions
 
 
 def make_process(parent: QObject) -> QProcess:
@@ -43,6 +44,11 @@ def kill_tree(process: QProcess) -> None:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(pid, signal.SIGKILL)
     process.kill()
+
+
+def lookup_command(base: list[str], network: NetworkOptions, url: str, *options: str) -> list[str]:
+    fixed = ["--dump-single-json", "--flat-playlist"]
+    return [*base, *network.args(), *fixed, *options, "--", url]
 
 
 class Lookup(QObject):
@@ -105,8 +111,9 @@ class LineReader:
         self.log: deque[str] = deque(maxlen=300)
 
     def push(self, data: bytes) -> list[str]:
-        *lines, self._buffer = (self._buffer + data).split(b"\n")
-        return [line.decode("utf-8", "replace").rstrip("\r") for line in lines]
+        # ffmpeg ends its progress lines with a bare carriage return.
+        *lines, self._buffer = (self._buffer + data).replace(b"\r", b"\n").split(b"\n")
+        return [line.decode("utf-8", "replace") for line in lines]
 
     def flush(self) -> list[str]:
         return self.push(b"\n") if self._buffer else []

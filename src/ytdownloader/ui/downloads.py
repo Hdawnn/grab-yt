@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import shutil
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -13,10 +14,11 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QProcess, Signal
 
 from ..core.errors import explain
-from ..core.media import Media
-from ..core.options import DownloadOptions, NetworkOptions, download_command
+from ..core.media import Collection, Media
+from ..core.options import DownloadOptions, NetworkOptions, download_command, unique_path
 from ..core.progress import ProgressTracker
-from .process import LineReader, Lookup, kill_tree, make_process
+from ..core.store import History, JobRecord
+from .process import LineReader, Lookup, kill_tree, lookup_command, make_process
 
 _TEMP_ROOT = ".ytdownloader-tmp"
 
@@ -30,6 +32,7 @@ class State(Enum):
 
 
 ACTIVE = (State.QUEUED, State.RUNNING)
+_SAVED_STATES = {"pending": State.QUEUED, "cancelled": State.CANCELLED, "failed": State.FAILED}
 
 
 class Job(QObject):
@@ -45,6 +48,8 @@ class Job(QObject):
         index: int | None = None,
         total: int = 0,
         lookup: Lookup | None = None,
+        unchecked: bool = False,
+        token: str = "",
     ) -> None:
         super().__init__(parent)
         self.media, self.options, self.destination = media, options, destination
@@ -54,7 +59,9 @@ class Job(QObject):
         self.tracker = ProgressTracker()
         self._reader = LineReader()
         # Kept next to the destination, so finishing is a plain rename.
-        self._temp_dir = destination / _TEMP_ROOT / uuid.uuid4().hex[:12]
+        self._token = token or uuid.uuid4().hex[:12]
+        self._work_dir = destination / _TEMP_ROOT / self._token
+        self._unchecked = unchecked  # the link may turn out to be a list
         self._process: QProcess | None = None
         self._base_command: list[str] = []
         self._network = NetworkOptions()
@@ -63,8 +70,39 @@ class Job(QObject):
         if lookup:
             lookup.setParent(self)
 
+    @classmethod
+    def from_record(cls, record: JobRecord) -> Job:
+        job = cls(
+            Media(record.url, record.title),
+            record.options,
+            record.destination,
+            index=record.index,
+            total=record.total,
+            unchecked=record.unchecked,
+            token=record.token,
+        )
+        job.state = _SAVED_STATES[record.state]
+        job.message = record.message
+        job.tracker.fraction = record.fraction
+        return job
+
+    def record(self) -> JobRecord:
+        return JobRecord(
+            url=self.media.url,
+            title=self.title,
+            options=self.options,
+            destination=self.destination,
+            token=self._token,
+            state={State.CANCELLED: "cancelled", State.FAILED: "failed"}.get(self.state, "pending"),
+            message=self.message,
+            fraction=self.tracker.fraction,
+            index=self.index,
+            total=self.total,
+            unchecked=self._unchecked,
+        )
+
     @property
-    def key(self) -> tuple:
+    def key(self) -> tuple[str, DownloadOptions, Path]:
         return self.media.url, self.options, self.destination
 
     @property
@@ -85,11 +123,31 @@ class Job(QObject):
             self._finish(State.FAILED, explain(str(error)))
             return
         self.state = State.RUNNING
+        if self._unchecked and not self._lookup:
+            url = self.media.url
+            command = lookup_command(base_command, network, url, "--no-playlist")
+            self._lookup = Lookup(url, command, self)
         if self._lookup and self._lookup.running:
-            self._lookup.finished.connect(self._launch)
+            self._lookup.finished.connect(self._on_looked_up)
         else:
             self._launch()
         self.changed.emit()
+
+    def complete(self, path: Path) -> None:
+        """Finish at once with a file from an earlier download."""
+        self.tracker.filepath, self.tracker.fraction = str(path), 1.0
+        self._finish(State.DONE, "Already downloaded")
+
+    def _on_looked_up(self) -> None:
+        result = self._lookup.result
+        if self._unchecked and not isinstance(result, Media):
+            error, self._lookup = self._lookup.error, None
+            if isinstance(result, Collection):
+                error = "This link is a list. Paste it on its own to pick from it."
+            self._reader.log.append(error)
+            self._finish(State.FAILED, explain(error))
+            return
+        self._launch()
 
     def _launch(self) -> None:
         self.tracker, self._reader = ProgressTracker(), LineReader()
@@ -99,8 +157,7 @@ class Job(QObject):
             self.media.url,
             self.options,
             self._network,
-            self.destination,
-            self._temp_dir,
+            self._work_dir,
             self.index,
             self.total,
             info_file,
@@ -121,9 +178,10 @@ class Job(QObject):
         if not isinstance(lookup.result, Media):
             return None
         self.media = replace(self.media, title=lookup.result.title)
-        path = self._temp_dir / "info.json"
+        self._unchecked = False
+        path = self._work_dir / "info.json"
         try:
-            self._temp_dir.mkdir(parents=True, exist_ok=True)
+            self._work_dir.mkdir(parents=True, exist_ok=True)
             path.write_bytes(lookup.raw)
         except OSError:
             return None
@@ -148,13 +206,14 @@ class Job(QObject):
         self.changed.emit()
 
     def wait_stopped(self) -> None:
+        """A cancelled process may need a moment to disappear and release its files."""
         if self._process:
             self._process.waitForFinished(3000)
 
     def discard_partial_files(self) -> None:
-        shutil.rmtree(self._temp_dir, ignore_errors=True)
+        shutil.rmtree(self._work_dir, ignore_errors=True)
         with contextlib.suppress(OSError):  # still used by another download
-            self._temp_dir.parent.rmdir()
+            self._work_dir.parent.rmdir()
 
     def _on_output(self) -> None:
         self._consume(self._reader.push(bytes(self._process.readAllStandardOutput())))
@@ -182,13 +241,24 @@ class Job(QObject):
         if self.state is State.CANCELLED:
             self._finish(State.CANCELLED)
         elif path and Path(path).is_file():
-            self.discard_partial_files()
-            # An error alongside a finished file only concerns an optional extra.
-            self._finish(State.DONE, "Done, with a warning" if self.tracker.error else "")
-        elif self._used_lookup:
+            self._deliver(Path(path))
+        elif self._used_lookup and not self.tracker.clip_out_of_range:
             self._launch()  # the links found earlier may have expired: start from the URL
         else:
             self._finish(State.FAILED, explain(self.tracker.error))
+
+    def _deliver(self, source: Path) -> None:
+        """Move the finished file to its destination, without replacing another one."""
+        try:
+            target = _move(source, unique_path(self.destination, source.name))
+        except OSError as error:
+            self._reader.log.append(str(error))
+            self._finish(State.FAILED, explain(str(error)))
+            return
+        self.tracker.filepath = str(target)
+        self.discard_partial_files()
+        # An error alongside a finished file only concerns an optional extra.
+        self._finish(State.DONE, "Done, with a warning" if self.tracker.error else "")
 
     def _finish(self, state: State, message: str = "") -> None:
         self.state, self.message = state, message
@@ -196,22 +266,38 @@ class Job(QObject):
         self.finished.emit()
 
 
+def _move(source: Path, target: Path) -> Path:
+    for _ in range(5):
+        try:
+            return source.rename(target)
+        except PermissionError:
+            time.sleep(0.1)  # Windows: an antivirus may still be reading the new file
+    return source.rename(target)
+
+
 class DownloadQueue(QObject):
+    """Holds the jobs; nothing starts before `resume`."""
+
     job_added = Signal(object)
     job_removed = Signal(object)
     changed = Signal()
+    idle = Signal(list)  # the jobs that ended since the queue was last idle
 
     def __init__(
         self,
         command: Callable[[], list[str]],
         network: Callable[[], NetworkOptions],
         parallel: Callable[[], int],
+        history: History,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._command, self._network, self._parallel = command, network, parallel
+        self._history = history
         self.jobs: list[Job] = []
-        self._paused = False
+        self._ended: list[Job] = []
+        self._paused = True
+        self._pumping = False
 
     def add(self, *jobs: Job) -> int:
         """Add the jobs and return how many were accepted.
@@ -225,22 +311,46 @@ class DownloadQueue(QObject):
                 job.cancel()
                 continue
             keys.add(job.key)
-            job.setParent(self)
-            job.finished.connect(self.pump)
-            self.jobs.append(job)
-            self.job_added.emit(job)
+            self._register(job)
             added += 1
         self.pump()
         return added
 
+    def restore(self, jobs: list[Job]) -> None:
+        """Bring back the jobs of the previous session, in their previous state."""
+        for job in jobs:
+            self._register(job)
+        self.pump()
+
+    def _register(self, job: Job) -> None:
+        job.setParent(self)
+        job.finished.connect(lambda: self._on_finished(job))
+        self.jobs.append(job)
+        self.job_added.emit(job)
+
+    def resume(self) -> None:
+        self._paused = False
+        self.pump()
+
+    def _on_finished(self, job: Job) -> None:
+        if job.state is State.DONE:
+            # Losing an entry only means that a file could be downloaded again.
+            with contextlib.suppress(OSError):
+                self._history.add(job.key, Path(job.tracker.filepath))
+        if job.state in (State.DONE, State.FAILED):
+            self._ended.append(job)
+        self.pump()
+
     def retry(self, job: Job) -> None:
         if job.state not in ACTIVE:
+            job.wait_stopped()
             job.requeue()
             self.pump()
 
     def remove(self, job: Job) -> None:
         if job.state in ACTIVE:
             return
+        job.wait_stopped()
         job.discard_partial_files()
         self.jobs.remove(job)
         self.job_removed.emit(job)
@@ -252,30 +362,51 @@ class DownloadQueue(QObject):
             self.remove(job)
 
     def cancel_all(self) -> None:
-        self._paused = True  # no queued job may start in the meantime
+        paused, self._paused = self._paused, True  # no queued job may start in the meantime
         for job in self.active():
             job.cancel()
-        self._paused = False
+        self._paused = paused
         self.pump()
 
     def active(self) -> list[Job]:
         return [j for j in self.jobs if j.state in ACTIVE]
 
+    def records(self) -> list[JobRecord]:
+        return [j.record() for j in self.jobs if j.state is not State.DONE]
+
     def shutdown(self) -> None:
-        self.cancel_all()
+        """Stop everything but keep the partial files for the next session."""
+        self._paused = True
+        for job in self.active():
+            job.cancel()
         for job in self.jobs:
             job.wait_stopped()
-            job.discard_partial_files()
 
     def pump(self) -> None:
         """Start queued jobs within the chosen parallel limit."""
-        if self._paused:
+        if self._pumping:  # a job ended right away: the loop below goes on with the next one
             return
+        if not self._paused:
+            self._pumping = True
+            try:
+                self._start_queued()
+            finally:
+                self._pumping = False
+        self.changed.emit()
+        if self._ended and not self._paused and not self.active():
+            ended, self._ended = self._ended, []
+            self.idle.emit(ended)
+
+    def _start_queued(self) -> None:
         running = sum(j.state is State.RUNNING for j in self.jobs)
         for job in self.jobs:
             if running >= self._parallel():
                 break
-            if job.state is State.QUEUED:
+            if job.state is not State.QUEUED:
+                continue
+            if saved := self._history.find(job.key):
+                job.discard_partial_files()
+                job.complete(saved)
+            else:
                 job.start(self._command(), self._network())
                 running += job.state is State.RUNNING
-        self.changed.emit()

@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
 SEARCH_RESULTS = 15
+_BARE_YOUTUBE = re.compile(r"(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/\S", re.IGNORECASE)
+_LINK = re.compile(rf"https?://\S|{_BARE_YOUTUBE.pattern}", re.IGNORECASE)
 CHANNEL_PREVIEW = 100  # YouTube serves channels 30 videos at a time, so a full listing is slow
 
 
@@ -16,7 +18,7 @@ class Query:
 
     url: str
     is_video: bool = False  # certain to be one video: it can be downloaded without a lookup
-    playlist_url: str = ""  # set when the video was opened from a playlist
+    playlist_url: str = ""  # set for a playlist, or for a video opened from one
     is_channel: bool = False
 
 
@@ -40,7 +42,7 @@ def parse_query(text: str) -> Query:
     text = text.strip()
     if not text:
         raise ValueError("Paste a link or type a search.")
-    if re.match(r"^(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/", text, re.IGNORECASE):
+    if _BARE_YOUTUBE.match(text):
         text = f"https://{text}"
     if not re.match(r"^https?://\S+$", text, re.IGNORECASE):
         if "://" in text:
@@ -50,6 +52,8 @@ def parse_query(text: str) -> Query:
         in_playlist = "list" in parse_qs(urlsplit(text).query)
         url = f"https://www.youtube.com/watch?v={video_id}"
         return Query(url, is_video=True, playlist_url=text if in_playlist else "")
+    if re.match(r"^https?://(www\.|m\.|music\.)?youtube\.com/playlist\?", text):
+        return Query(text, playlist_url=text)
     # A channel root lists tabs rather than videos, so target its videos directly.
     channel = re.match(
         r"^(https?://(?:www\.|m\.)?youtube\.com/(?:@[^/?#]+|(?:channel|c|user)/[^/?#]+))"
@@ -59,6 +63,14 @@ def parse_query(text: str) -> Query:
     if channel:
         return Query(f"{channel[1]}/{channel[2] or 'videos'}", is_channel=True)
     return Query(text)
+
+
+def parse_queries(text: str) -> list[Query]:
+    """Accept one link, one search, or a text containing several links."""
+    links = [token.rstrip(",;") for token in text.split() if _LINK.match(token)]
+    if not links:
+        return [parse_query(text)]
+    return list(dict.fromkeys(parse_query(link) for link in links))
 
 
 def _youtube_video_id(url: str) -> str:

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
@@ -34,6 +35,7 @@ from ..core.options import (
     VIDEO_HEIGHTS,
     DownloadOptions,
     Kind,
+    parse_clip,
 )
 from ..core.settings import Settings
 from .downloads import ACTIVE, Job, State
@@ -179,6 +181,11 @@ class OptionsPanel(QFrame):
         self.sponsors.setToolTip("Uses the community SponsorBlock database (YouTube only).")
         self.sponsors.setChecked(settings.skip_sponsors)
 
+        self.clip = QCheckBox("Clip only, from")
+        self.clip.setToolTip("Downloads a part of one video. Times look like 1:20 or 1:02:03.")
+        self.clip_start = self._time_field("0:00", "Clip start")
+        self.clip_end = self._time_field("end", "Clip end")
+
         kinds = QHBoxLayout()
         kinds.addWidget(self._video)
         kinds.addWidget(self._audio)
@@ -187,6 +194,10 @@ class OptionsPanel(QFrame):
         for box in (self.metadata, self.subtitles, self.sponsors):
             extras.addWidget(box)
         extras.addStretch()
+        clip = QHBoxLayout()
+        for widget in (self.clip, self.clip_start, label("to"), self.clip_end):
+            clip.addWidget(widget)
+        clip.addStretch()
         layout = QGridLayout(self)
         layout.setColumnStretch(1, 1)
         layout.setColumnStretch(3, 1)
@@ -197,9 +208,11 @@ class OptionsPanel(QFrame):
         layout.addWidget(self.quality, 1, 3)
         layout.addWidget(self._hint, 2, 0, 1, 4)
         layout.addLayout(extras, 3, 0, 1, 4)
+        layout.addLayout(clip, 4, 0, 1, 4)
 
         self._video.toggled.connect(self._refill_formats)
-        self.format.currentIndexChanged.connect(self._refill_qualities)
+        self.clip.toggled.connect(self._refill_formats)
+        self.format.currentIndexChanged.connect(self._on_format_chosen)
         self._refill_formats()
 
     @property
@@ -209,7 +222,22 @@ class OptionsPanel(QFrame):
     def set_kind(self, kind: Kind) -> None:
         (self._video if kind is Kind.VIDEO else self._audio).setChecked(True)
 
+    def reset_clip(self) -> None:
+        """A clip belongs to one video: it must not shorten the next one."""
+        self.clip.setChecked(False)
+        self.clip_start.clear()
+        self.clip_end.clear()
+
+    @staticmethod
+    def _time_field(placeholder: str, name: str) -> QLineEdit:
+        field = QLineEdit()
+        field.setPlaceholderText(placeholder)
+        field.setAccessibleName(name)
+        field.setFixedWidth(90)
+        return field
+
     def options(self) -> DownloadOptions:
+        """Raise ValueError when the clip times are not usable."""
         video = self.kind is Kind.VIDEO
         return DownloadOptions(
             kind=self.kind,
@@ -221,21 +249,34 @@ class OptionsPanel(QFrame):
             ),
             auto_subtitles=self._settings.auto_subtitles,
             skip_sponsors=self.sponsors.isChecked(),
+            clip=(
+                parse_clip(self.clip_start.text(), self.clip_end.text())
+                if self.clip.isChecked()
+                else None
+            ),
+            detailed_name=self._settings.detailed_names,
         )
 
     def store(self) -> None:
         self._settings.kind = str(self.kind)
-        if self.kind is Kind.VIDEO:
-            self._settings.video_format = self.format.currentData()
-        else:
-            self._settings.audio_format = self.format.currentData()
         self._settings.embed_metadata = self.metadata.isChecked()
         self._settings.subtitles = self.subtitles.isChecked()
         self._settings.skip_sponsors = self.sponsors.isChecked()
 
+    def _on_format_chosen(self) -> None:
+        # Remembered at once: refilling the list for another type or a clip loses the choice.
+        if self.kind is Kind.VIDEO:
+            self._settings.video_format = self.format.currentData()
+        else:
+            self._settings.audio_format = self.format.currentData()
+        self._refill_qualities()
+
     def _refill_formats(self) -> None:
         video = self.kind is Kind.VIDEO
+        clip = self.clip.isChecked()
         formats = VIDEO_FORMATS if video else AUDIO_FORMATS
+        if video and clip:
+            formats = {"mp4": VIDEO_FORMATS["mp4"]}
         preferred = self._settings.video_format if video else self._settings.audio_format
         self.format.blockSignals(True)
         self.format.clear()
@@ -243,7 +284,11 @@ class OptionsPanel(QFrame):
             self.format.addItem(text, key)
         self.format.setCurrentIndex(max(self.format.findData(preferred), 0))
         self.format.blockSignals(False)
-        self.subtitles.setEnabled(video)
+        self.format.setEnabled(self.format.count() > 1)
+        self.subtitles.setEnabled(video and not clip)
+        self.sponsors.setEnabled(not clip)
+        self.clip_start.setEnabled(clip)
+        self.clip_end.setEnabled(clip)
         self._refill_qualities()
 
     def _refill_qualities(self) -> None:
@@ -268,7 +313,10 @@ class OptionsPanel(QFrame):
             "flac": "Large file with no gain: the source is already compressed.",
             "wav": "Very large file with no gain: the source is already compressed.",
         }
-        self._hint.setText(hints.get(container, "Copied without re-encoding when possible."))
+        hint = hints.get(container, "Copied without re-encoding when possible.")
+        if self.clip.isChecked() and self.kind is Kind.VIDEO:
+            hint = "Video clips are saved as MP4, the format that can be cut at the exact time."
+        self._hint.setText(hint)
 
 
 class JobRow(QFrame):

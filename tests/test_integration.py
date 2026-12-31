@@ -4,13 +4,18 @@ A local DASH stream has the same structure as YouTube (separate video and audio 
 depending on YouTube itself.
 """
 
+import contextlib
 import functools
+import json
+import re
 import subprocess
 import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
+from PySide6.QtCore import QObject
 
 from ytdownloader.core.engine import Engine
 from ytdownloader.core.media import Media
@@ -23,8 +28,26 @@ SUFFIX = ".exe" if sys.platform == "win32" else ""
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
+    """File server with byte ranges, which video servers support and clips rely on."""
+
     def log_message(self, *args):
         pass
+
+    def do_GET(self):
+        path = Path(self.translate_path(self.path))
+        wanted = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+        if not wanted or not path.is_file():
+            super().do_GET()
+            return
+        data = path.read_bytes()
+        start, last = int(wanted[1]), len(data) - 1
+        end = min(int(wanted[2]), last) if wanted[2] else last
+        self.send_response(206)
+        self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        with contextlib.suppress(OSError):  # ffmpeg closes the connection once served
+            self.wfile.write(data[start : end + 1])
 
 
 @pytest.fixture(scope="module")
@@ -56,6 +79,12 @@ def base_url(paths, tmp_path_factory):
     server.shutdown()
 
 
+def probe(paths, file, entries):
+    command = [str(paths.ffmpeg_dir / f"ffprobe{SUFFIX}"), "-v", "error", "-of", "csv=p=0"]
+    command += ["-show_entries", entries, str(file)]
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
 V, A = Kind.VIDEO, Kind.AUDIO
 
 
@@ -77,17 +106,17 @@ V, A = Kind.VIDEO, Kind.AUDIO
 )
 def test_real_download(qtbot, paths, base_url, tmp_path, source, options, extension, streams):
     destination = tmp_path / "été & co"
-    for _ in range(2):  # the second pass finds the existing file
+    for _ in range(2):  # the second pass must not replace the first file
         job = Job(Media(f"{base_url}/{source}/clip.mpd", "clip"), options, destination)
         with qtbot.waitSignal(job.finished, timeout=60000):
             job.start(paths.base_command(), NetworkOptions())
         assert job.state is State.DONE, job.log
         assert not job.message, job.log
-    (result,) = destination.iterdir()
+    first, second = sorted(destination.iterdir(), key=lambda p: len(p.name))
+    assert (first.name, second.name) == (f"clip.{extension}", f"clip (2).{extension}")
+    result = first
     assert result.suffix == f".{extension}"
-    probe = [str(paths.ffmpeg_dir / f"ffprobe{SUFFIX}"), "-v", "error", "-of", "csv=p=0"]
-    probe += ["-show_entries", "stream=codec_name,height", str(result)]
-    output = subprocess.run(probe, check=True, capture_output=True, text=True).stdout
+    output = probe(paths, result, "stream=codec_name,height")
     assert {line.strip().rstrip(",") for line in output.splitlines() if line.strip()} == streams
 
 
@@ -110,4 +139,94 @@ def test_real_lookup_is_reused(qtbot, paths, base_url, tmp_path):
     assert job.state is State.DONE, job.log
     assert job.title == "clip"
     assert "Downloading webpage" not in job.log
-    assert [p.name for p in (tmp_path / "out").iterdir()] == ["clip (360p) [clip].mp4"]
+    assert [p.name for p in (tmp_path / "out").iterdir()] == ["clip.mp4"]
+
+
+@pytest.fixture(scope="module")
+def long_video(paths, base_url, tmp_path_factory):
+    """One minute whose brightness tells the time, with a keyframe every ten seconds only."""
+    folder = tmp_path_factory.mktemp("long")
+    picture = "color=black:s=320x180:r=10:d=60,geq=lum='16+3*floor(T)':cb=128:cr=128"
+    command = [str(paths.ffmpeg_dir / f"ffmpeg{SUFFIX}"), "-v", "error", "-f", "lavfi"]
+    command += ["-i", picture, "-f", "lavfi", "-i", "sine=d=60", "-g", "100"]
+    outputs = {
+        "v.mp4": ["-map", "0:v", "-c:v", "libx264", "-preset", "ultrafast"],
+        "v.webm": ["-map", "0:v", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8"],
+        "a.m4a": ["-map", "1:a", "-c:a", "aac"],
+        "cover.jpg": ["-map", "0:v", "-frames:v", "1"],
+    }
+    for name, arguments in outputs.items():
+        subprocess.run([*command, *arguments, str(folder / name)], check=True)
+    handler = functools.partial(QuietHandler, directory=str(folder))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    video = {"acodec": "none", "width": 320, "height": 180, "protocol": "http"}
+    audio = {"vcodec": "none", "acodec": "mp4a.40.2", "protocol": "http"}
+    yield {
+        "id": "long",
+        "title": "Long",
+        "duration": 60,
+        "extractor": "generic",
+        "extractor_key": "Generic",
+        "webpage_url": f"{url}/gone",
+        "thumbnail": f"{url}/cover.jpg",
+        "formats": [
+            {"format_id": "a", "url": f"{url}/a.m4a", "ext": "m4a", **audio},
+            {"format_id": "h", "url": f"{url}/v.mp4", "ext": "mp4", "vcodec": "avc1.42", **video},
+            {"format_id": "v", "url": f"{url}/v.webm", "ext": "webm", "vcodec": "vp9", **video},
+        ],
+    }
+    server.shutdown()
+
+
+class KnownVideo(QObject):
+    """A finished lookup whose content is already known."""
+
+    running = False
+
+    def __init__(self, info):
+        super().__init__()
+        self.raw, self.result = json.dumps(info).encode(), Media(info["webpage_url"], "Long")
+
+
+def second_shown(paths, file, position):
+    """Time in the source of the picture shown at `position` in the clip."""
+    command = [str(paths.ffmpeg_dir / f"ffmpeg{SUFFIX}"), "-v", "error", "-i", str(file)]
+    command += ["-vf", f"select=gte(t\\,{position}),format=yuv420p,scale=2:2", "-frames:v", "1"]
+    picture = subprocess.run([*command, "-f", "rawvideo", "-"], check=True, capture_output=True)
+    return round((picture.stdout[0] - 16) / 3)
+
+
+@pytest.mark.parametrize("codec", ["h", "v"])
+def test_real_clip_is_exact(qtbot, paths, long_video, tmp_path, codec):
+    info = {
+        **long_video,
+        "formats": [f for f in long_video["formats"] if f["format_id"] in "a" + codec],
+    }
+    options = DownloadOptions(V, "mp4", clip=(13.5, 21.5))
+    job = Job(Media(info["webpage_url"], "x"), options, tmp_path, lookup=KnownVideo(info))
+    seen = []
+    job.changed.connect(lambda: seen.append(job.tracker.fraction))
+    with qtbot.waitSignal(job.finished, timeout=60000):
+        job.start(paths.base_command(), NetworkOptions())
+    assert (job.state, job.message) == (State.DONE, ""), job.log
+    (file,) = tmp_path.iterdir()
+    assert file.name == "Long (0.13.5-0.21.5).mp4"
+    assert [second_shown(paths, file, t) for t in (0, 0.2, 0.8, 3, 7.7)] == [13, 13, 14, 16, 21]
+    assert float(probe(paths, file, "format=duration")) == pytest.approx(8, abs=0.2)
+    assert seen == sorted(seen)
+
+
+def test_real_audio_clip_and_clip_beyond_the_end(qtbot, paths, long_video, tmp_path):
+    for clip, state in (((50, None), State.DONE), ((70, 80), State.FAILED)):
+        options = DownloadOptions(A, "mp3", clip=clip)
+        lookup = KnownVideo(long_video)
+        job = Job(Media(long_video["webpage_url"], "x"), options, tmp_path, lookup=lookup)
+        with qtbot.waitSignal(job.finished, timeout=60000):
+            job.start(paths.base_command(), NetworkOptions())
+        assert job.state is state, job.log
+    assert "after the end" in job.message
+    job.discard_partial_files()
+    (file,) = tmp_path.iterdir()
+    assert float(probe(paths, file, "format=duration")) == pytest.approx(10, abs=0.2)

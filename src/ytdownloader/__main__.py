@@ -5,9 +5,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QStandardPaths
+from PySide6.QtCore import QLockFile, QStandardPaths
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 import ytdownloader
 from ytdownloader import APP_NAME, __version__
@@ -35,6 +35,13 @@ def main() -> int:
     engine = Engine(data / "tools", settings.nightly_engine)
     if "--self-test" in sys.argv:  # checks the packaged executable in CI
         return _self_test(engine)
+    # Two windows would resume the same downloads and overwrite each other's queue.
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(settings_path.with_name("app.lock")))
+    lock.setStaleLockTime(0)  # only a lock left by a dead process can be taken over
+    if not lock.tryLock(0) and lock.error() == QLockFile.LockError.LockFailedError:
+        QMessageBox.information(None, APP_NAME, f"{APP_NAME} is already open.")
+        return 0
     engine.remove_stale()
     window = MainWindow(settings, settings_path, engine)
     window.show()

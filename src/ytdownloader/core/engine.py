@@ -8,7 +8,6 @@ versioned folder, so a download in progress keeps using the previous version.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import platform
 import re
@@ -25,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 import certifi
+
+from .jsonfile import read_json, write_json
 
 UPDATE_INTERVAL = 24 * 3600
 _USER_AGENT = "Mozilla/5.0 (compatible; desktop-app)"
@@ -131,11 +132,7 @@ class Engine:
     # --- State ---------------------------------------------------------------------------------
 
     def _manifest(self) -> dict[str, dict]:
-        try:
-            data = json.loads(self._manifest_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return data if isinstance(data, dict) else {}
+        return read_json(self._manifest_path, {})
 
     def _executable(self, name: str) -> Path | None:
         entry = self._manifest().get(name) or {}
@@ -201,9 +198,7 @@ class Engine:
         return True
 
     def _record(self, name: str, entry: dict) -> None:
-        temporary = self._manifest_path.with_suffix(".tmp")
-        temporary.write_text(json.dumps({**self._manifest(), name: entry}, indent=2), "utf-8")
-        temporary.replace(self._manifest_path)
+        write_json(self._manifest_path, {**self._manifest(), name: entry})
 
     def remove_stale(self) -> None:
         """Delete old versions; only call this at startup."""

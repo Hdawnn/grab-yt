@@ -4,14 +4,17 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ytdownloader.core.engine import Engine
 from ytdownloader.core.media import Media
 from ytdownloader.core.options import DownloadOptions, Kind
 from ytdownloader.core.settings import Settings
+from ytdownloader.core.store import load_queue
+from ytdownloader.ui.background import EngineInstaller
 from ytdownloader.ui.downloads import Job, State
 from ytdownloader.ui.main_window import MainWindow
+from ytdownloader.ui.notifier import Notifier
 from ytdownloader.ui.settings_dialog import SettingsDialog
 
 
@@ -38,10 +41,32 @@ def window(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", lambda *_: yes)
     settings = Settings(destination=str(tmp_path / "out"), parallel_downloads=2)
     engine = FakeEngine(tmp_path / "tools", tools={})
+    # Never touch the real desktop, and keep what would have been shown.
+    monkeypatch.setattr(Notifier, "show", lambda self, *message: messages.append(message))
+    messages.clear()
     window = MainWindow(settings, tmp_path / "settings.json", engine)
     qtbot.addWidget(window)
     window.show()
     return window
+
+
+messages: list[tuple[str, str]] = []
+
+
+@pytest.fixture
+def reopen(qtbot, window):
+    """Close the window, then open the app again."""
+
+    def restart():
+        window.close()
+        again = MainWindow(
+            Settings.load(window._settings_path), window._settings_path, window.engine
+        )
+        qtbot.addWidget(again)
+        again.show()
+        return again
+
+    return restart
 
 
 def job(window, name, **kwargs):
@@ -209,7 +234,7 @@ def test_parallel_limit_cancel_and_resume(qtbot, window):
     jobs[0].cancel()
     qtbot.waitUntil(lambda: jobs[2].state is State.RUNNING, timeout=5000)
     assert jobs[0].state is State.CANCELLED
-    assert (jobs[0]._temp_dir / "track.part").exists()  # kept for resuming
+    assert (jobs[0]._work_dir / "parts" / "track.part").exists()  # kept for resuming
 
     window.queue.cancel_all()
     qtbot.waitUntil(lambda: states() == [State.CANCELLED] * 3, timeout=5000)
@@ -217,7 +242,7 @@ def test_parallel_limit_cancel_and_resume(qtbot, window):
     assert jobs[0].state is State.RUNNING
 
 
-def test_quitting_leaves_no_partial_file(qtbot, window, monkeypatch):
+def test_quitting_asks_then_keeps_the_download(qtbot, window, monkeypatch, reopen):
     running = job(window, "slow")
     window.queue.add(running)
     qtbot.waitUntil(lambda: running.tracker.fraction > 0, timeout=5000)
@@ -225,9 +250,151 @@ def test_quitting_leaves_no_partial_file(qtbot, window, monkeypatch):
         patch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.No)
         assert not window.close()
     assert running.state is State.RUNNING
-    assert window.close()
-    assert running.state is State.CANCELLED
+    again = reopen()
+    assert running._process is None  # stopped, not left behind
+    (resumed,) = again.queue.jobs
+    assert (resumed.state, resumed.title) == (State.RUNNING, "Real title")
+    assert resumed._work_dir == running._work_dir
+    assert (resumed._work_dir / "parts" / "track.part").exists()
+    again.queue.cancel_all()
+    qtbot.waitUntil(lambda: resumed.state is State.CANCELLED, timeout=5000)
+    again.queue.remove(resumed)
     assert not any(Path(window.settings.destination).iterdir())
+
+
+def test_stopped_downloads_come_back_as_they_were(qtbot, window, reopen):
+    failing, cancelled, done = (job(window, name) for name in ("fail", "slow", "ok"))
+    window.queue.add(failing, cancelled, done)
+    qtbot.waitUntil(lambda: cancelled.tracker.fraction > 0, timeout=5000)
+    cancelled.cancel()
+    qtbot.waitUntil(lambda: not window.queue.active(), timeout=5000)
+    again = reopen()
+    states = [(j.state, j.message, j.tracker.fraction) for j in again.queue.jobs]
+    assert states == [
+        (State.FAILED, failing.message, failing.tracker.fraction),
+        (State.CANCELLED, "", cancelled.tracker.fraction),
+    ]
+    assert messages[-1:] in ([], [("Downloads finished", "1 finished, 1 failed")])
+
+
+def test_queue_is_saved_while_running(qtbot, window):
+    """So that a crash or a power cut loses nothing."""
+    window.queue.add(job(window, "slow"))
+    qtbot.waitUntil(lambda: len(load_queue(window._queue_path)) == 1, timeout=5000)
+
+
+def test_restored_queue_waits_for_the_tools(qtbot, window, tmp_path, monkeypatch):
+    window.queue.add(job(window, "ok"))
+    window.queue.jobs[0].cancel()
+    window.queue.retry(window.queue.jobs[0])
+    window.close()
+    monkeypatch.setattr(FakeEngine, "missing", lambda self: ["yt-dlp"])
+    monkeypatch.setattr(EngineInstaller, "start", lambda *_: None)
+    again = MainWindow(window.settings, window._settings_path, window.engine)
+    qtbot.addWidget(again)
+    assert [j.state for j in again.queue.jobs] == [State.QUEUED]
+    monkeypatch.setattr(FakeEngine, "missing", lambda self: [])
+    again._on_engine_ready(["yt-dlp"])
+    wait_done(qtbot, again)
+
+
+def test_several_links_at_once(qtbot, window):
+    playlist = "https://www.youtube.com/playlist?list=PL1"
+    links = [watch("prefetched0"), watch("direct00000"), playlist, "https://x.test/ok"]
+    window._receive("\n".join(links))
+    assert window.notice.text() == "4 links ready to download."
+    window.download_button.click()
+    assert window.url.text() == playlist  # left there to be opened on its own
+    assert "one at a time" in window.notice.text()
+    wait_done(qtbot, window, 3)
+    names = {p.name for p in Path(window.settings.destination).iterdir()}
+    assert names == {"prefetched0.mp4", "direct00000.mp4", "ok.mp4"}
+
+
+def test_unexpected_list_among_several_links(qtbot, window):
+    window._receive("https://x.test/playlist https://x.test/fail")
+    window.submit()
+    jobs = window.queue.jobs
+    qtbot.waitUntil(lambda: all(j.state is State.FAILED for j in jobs), timeout=5000)
+    assert "This link is a list" in jobs[0].message
+    assert "Private" in jobs[1].message
+
+
+def test_notice_about_links_goes_away_with_them(window):
+    window._receive("https://x.test/1 https://x.test/2")
+    assert window.notice.text()
+    window._receive("")
+    assert not window.notice.text()
+
+
+def test_same_title_and_repeated_download(qtbot, window):
+    window.queue.add(job(window, "same1"), job(window, "same2"))
+    wait_done(qtbot, window, 2)
+    folder = Path(window.settings.destination)
+    assert {p.name for p in folder.iterdir()} == {"same.mp4", "same (2).mp4"}
+    window.queue.add(job(window, "same1"))
+    repeated = window.queue.jobs[-1]
+    assert (repeated.state, repeated.message) == (State.DONE, "Already downloaded")
+    assert len(list(folder.iterdir())) == 2
+
+
+def test_many_jobs_ending_at_once(window, tmp_path):
+    (tmp_path / "file").write_text("")
+    folder = tmp_path / "file" / "sub"
+    jobs = [Job(Media(f"https://x.test/{i}", "x"), DownloadOptions(), folder) for i in range(1500)]
+    window._in_bulk(lambda: window.queue.add(*jobs))
+    assert all(j.state is State.FAILED for j in jobs)
+
+
+def test_clip_applies_to_one_video_only(qtbot, window):
+    panel = window.options
+    panel.format.setCurrentIndex(panel.format.findData("mkv"))
+    panel.clip.setChecked(True)
+    assert (panel.format.currentData(), panel.format.isEnabled()) == ("mp4", False)
+    window._receive(watch("direct00000"))
+    window.submit()
+    assert "Enter where" in window.notice.text()
+    assert window.url.text()
+    panel.clip_start.setText("1:20")
+    window._receive(f"{watch('direct00000')} {watch('prefetched0')}")
+    window.submit()
+    assert "one video at a time" in window.notice.text()
+    assert not window.queue.jobs
+    window._receive(watch("direct00000"))
+    window.submit()
+    assert window.queue.jobs[0].options.clip == (80, None)
+    assert (panel.clip.isChecked(), panel.clip_start.text()) == (False, "")
+    assert panel.format.currentData() == "mkv"  # the usual choice is back
+    wait_done(qtbot, window)
+
+
+def test_clip_of_a_whole_playlist_is_refused(qtbot, window):
+    window.options.clip.setChecked(True)
+    window.options.clip_end.setText("10")
+    window.url.setText("https://x.test/playlist")
+    window.submit()
+    qtbot.waitUntil(window.collection.isVisible, timeout=5000)
+    window.collection.download.click()
+    assert "one video at a time" in window.notice.text()
+    assert window.collection.isVisible()
+
+
+@pytest.mark.parametrize(("away", "enabled"), [(True, True), (True, False), (False, True)])
+def test_notification_only_when_useful(qtbot, window, monkeypatch, away, enabled):
+    monkeypatch.setattr(QApplication, "activeWindow", lambda: None if away else window)
+    window.settings.notify = enabled
+    window.queue.add(job(window, "ok"), job(window, "fail"))
+    with qtbot.waitSignal(window.queue.idle, timeout=5000):
+        pass
+    expected = [("Downloads finished", "1 finished, 1 failed")] if away and enabled else []
+    assert messages == expected
+
+
+def test_notification_names_a_single_download(qtbot, window, monkeypatch):
+    monkeypatch.setattr(QApplication, "activeWindow", lambda: None)
+    window.queue.add(job(window, "ok"))
+    wait_done(qtbot, window)
+    assert messages == [("Download finished", "Real title")]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
@@ -268,6 +435,10 @@ def test_settings_dialog(qtbot, window):
     dialog = SettingsDialog(window.settings, window)
     dialog.browser.setCurrentIndex(dialog.browser.findData("firefox"))
     dialog.rate.setValue(1000)
+    dialog.detailed_names.setChecked(True)
+    dialog.notify.setChecked(False)
     dialog.accept()
     assert "--cookies-from-browser" in window._network().args()
     assert "1000K" in window._network().args()
+    assert window.options.options().detailed_name
+    assert not window.settings.notify

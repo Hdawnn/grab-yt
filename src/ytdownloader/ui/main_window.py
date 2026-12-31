@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QEvent, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QHBoxLayout,
     QLineEdit,
@@ -29,13 +30,15 @@ from ..core.media import (
     Media,
     Query,
     format_duration,
-    parse_query,
+    parse_queries,
 )
-from ..core.options import NetworkOptions, safe_folder_name
+from ..core.options import DownloadOptions, NetworkOptions, safe_folder_name
 from ..core.settings import Settings
+from ..core.store import History, load_queue, save_queue
 from .background import EngineInstaller
 from .downloads import DownloadQueue, Job, State
-from .process import Lookup
+from .notifier import Notifier, summary
+from .process import Lookup, lookup_command
 from .settings_dialog import SettingsDialog
 from .widgets import CollectionView, ElidedLabel, JobRow, OptionsPanel, label
 
@@ -60,11 +63,20 @@ class MainWindow(QMainWindow):
             command=lambda: self.engine.paths().base_command(),
             network=self._network,
             parallel=lambda: self.settings.parallel_downloads,
+            history=History(settings_path.with_name("history.json")),
             parent=self,
         )
         self.queue.job_added.connect(self._add_row)
         self.queue.job_removed.connect(self._remove_row)
         self.queue.changed.connect(self._refresh_queue)
+        self.queue.idle.connect(self._on_idle)
+        self._queue_path = settings_path.with_name("queue.json")
+        self._saving = QTimer(self)  # groups the many changes of a bulk action
+        self._saving.setSingleShot(True)
+        self._saving.setInterval(500)
+        self._saving.timeout.connect(self._save_queue)
+        self.notifier = Notifier(self)
+        self.notifier.clicked.connect(self._bring_to_front)
         self.installer = EngineInstaller(self)
         self.installer.progress.connect(self._on_engine_progress)
         self.installer.finished.connect(self._on_engine_ready)
@@ -75,6 +87,7 @@ class MainWindow(QMainWindow):
         self._typing.timeout.connect(self._start_prefetch)
 
         self._build()
+        self._restore_queue()
         self._prepare_engine()
 
     # --- Layout -----------------------------------------------------------------------------
@@ -163,6 +176,21 @@ class MainWindow(QMainWindow):
         self._set_notice("")
         self._refresh_queue()
 
+    # --- Previous session -------------------------------------------------------------------
+
+    def _restore_queue(self) -> None:
+        jobs = [Job.from_record(record) for record in load_queue(self._queue_path)]
+        if jobs:
+            self._in_bulk(lambda: self.queue.restore(jobs))
+        self.queue.changed.connect(self._saving.start)
+
+    def _save_queue(self) -> None:
+        self._saving.stop()
+        try:
+            save_queue(self._queue_path, self.queue.records())
+        except OSError as error:
+            self._set_notice(f"The queue was not saved: {error}")
+
     # --- External tools ---------------------------------------------------------------------
 
     def _prepare_engine(self) -> None:
@@ -171,7 +199,9 @@ class MainWindow(QMainWindow):
         if missing:
             self._set_notice("Installing the tools for the first time (about 150 MB)…", busy=True)
             self.installer.start(self.engine, missing)
-        elif self.engine.update_due():
+            return
+        self.queue.resume()
+        if self.engine.update_due():
             self.installer.start(self.engine, ["yt-dlp"])  # quiet: the app stays usable
 
     def _on_engine_progress(self, name: str, fraction: float) -> None:
@@ -184,7 +214,10 @@ class MainWindow(QMainWindow):
             self._set_notice(f"Tools up to date: {', '.join(changed)}.")
         elif not self._listing:
             self._set_notice("")
-        self.download_button.setEnabled(not self.engine.missing())
+        ready = not self.engine.missing()
+        self.download_button.setEnabled(ready)
+        if ready:
+            self.queue.resume()
         self._start_prefetch()
 
     def _on_engine_failed(self, message: str) -> None:
@@ -201,20 +234,27 @@ class MainWindow(QMainWindow):
     # --- Lookups ----------------------------------------------------------------------------
 
     def _lookup(self, query: Query, *options: str) -> Lookup:
-        command = [*self.engine.paths().base_command(), *self._network().args()]
-        command += ["--dump-single-json", "--flat-playlist", *options, "--", query.url]
-        return Lookup(query.url, command, self)
+        base = self.engine.paths().base_command()
+        return Lookup(query.url, lookup_command(base, self._network(), query.url, *options), self)
 
     def _start_prefetch(self) -> None:
         """Look the video up while the user is still choosing a format."""
         self._typing.stop()
         try:
-            query = parse_query(self.url.text())
+            queries = parse_queries(self.url.text())
         except ValueError:
-            query = Query("")
+            queries = [Query("")]
+        if len(queries) > 1:
+            self._drop_prefetch()
+            self._set_notice(f"{len(queries)} links ready to download.")
+            self._notice_about_input = True
+            return
+        query = queries[0]
         if self._prefetch and self._prefetch.url == query.url:
             return
         self._drop_prefetch()
+        if self._notice_about_input:
+            self._set_notice("")
         if query.is_video and not self.engine.missing():
             self._prefetch = self._lookup(query, "--no-playlist")
             self._prefetch.finished.connect(self._on_prefetched)
@@ -225,6 +265,7 @@ class MainWindow(QMainWindow):
             media = self._prefetch.result
             parts = (f"Ready: {media.title}", media.author, format_duration(media.duration))
             self._set_notice("  ·  ".join(p for p in parts if p))
+            self._notice_about_input = True
 
     def _drop_prefetch(self) -> None:
         if self._prefetch:
@@ -260,8 +301,9 @@ class MainWindow(QMainWindow):
             self.collection.show_collection(lookup.result, partial)
             self.collection.show()
         elif isinstance(lookup.result, Media):  # another site, where only yt-dlp could tell
-            self._download_video(lookup.url, lookup)
-            return
+            if options := self._read_options():
+                self._download_video(lookup.url, options, lookup)
+                return
         else:
             self._set_notice(explain(lookup.error))
             self.notice.setToolTip(lookup.error)
@@ -276,17 +318,24 @@ class MainWindow(QMainWindow):
         if self.engine.missing():
             return
         try:
-            query = parse_query(self.url.text())
+            queries = parse_queries(self.url.text())
         except ValueError as error:
             self._set_notice(str(error))
             return
+        if len(queries) > 1:
+            self._download_links(queries)
+            return
+        query = queries[0]
         if not query.is_video:
             self._list(query)
+            return
+        options = self._read_options()
+        if not options:
             return
         lookup = None
         if self._prefetch and self._prefetch.url == query.url:
             lookup, self._prefetch = self._prefetch, None
-        self._download_video(query.url, lookup)
+        self._download_video(query.url, options, lookup)
         if query.playlist_url:
             playlist = Query(query.playlist_url, playlist_url=query.playlist_url)
             self._set_notice(
@@ -294,25 +343,56 @@ class MainWindow(QMainWindow):
                 action=("Load the playlist", lambda: self._list(playlist)),
             )
 
-    def _download_video(self, url: str, lookup: Lookup | None) -> None:
+    def _read_options(self, videos: int = 1) -> DownloadOptions | None:
+        """Return None, with an explanation on screen, when the clip is not usable."""
+        try:
+            options = self.options.options()
+            if options.clip and videos > 1:
+                raise ValueError("A clip applies to one video at a time.")
+        except ValueError as error:
+            self._set_notice(str(error))
+            return None
+        return options
+
+    def _download_links(self, queries: list[Query]) -> None:
+        options, folder = self._read_options(len(queries)), Path(self.settings.destination)
+        if not options:
+            return
+        self._save_settings()
+        lists = [q for q in queries if not q.is_video and (q.is_channel or q.playlist_url)]
+        self.url.setText(" ".join(q.url for q in lists))
+        self._typing.stop()
+        self._set_notice("Open playlists and channels one at a time." if lists else "")
+        self._enqueue(
+            [
+                Job(Media(q.url, q.url), options, folder, unchecked=not q.is_video)
+                for q in queries
+                if q not in lists
+            ]
+        )
+
+    def _download_video(self, url: str, options: DownloadOptions, lookup: Lookup | None) -> None:
         if lookup:
             lookup.finished.disconnect()
         title = lookup.result.title if lookup and isinstance(lookup.result, Media) else url
-        options, folder = self.options.options(), Path(self.settings.destination)
+        folder = Path(self.settings.destination)
         self._save_settings()
         self.url.clear()
         self._set_notice("")
         self._enqueue([Job(Media(url, title), options, folder, lookup=lookup)])
 
     def _download_selection(self) -> None:
-        collection, options = self._collection, self.options.options()
+        collection, selected = self._collection, self.collection.selected()
+        options = self._read_options(len(selected))
+        if not options:
+            return
         folder, numbering = Path(self.settings.destination), {}
         if not collection.is_search:
             folder /= safe_folder_name(collection.title)
             numbering = {"total": len(collection.entries)}
         jobs = [
             Job(media, options, folder, index=position if numbering else None, **numbering)
-            for position, media in self.collection.selected()
+            for position, media in selected
         ]
         self._save_settings()
         self._close_collection()
@@ -320,6 +400,7 @@ class MainWindow(QMainWindow):
         self._enqueue(jobs)
 
     def _enqueue(self, jobs: list[Job]) -> None:
+        self.options.reset_clip()
         added = self._in_bulk(lambda: self.queue.add(*jobs))
         if added < len(jobs):
             self._set_notice("Items already in the queue were skipped.")
@@ -349,6 +430,24 @@ class MainWindow(QMainWindow):
         self._rows_layout.removeWidget(row)
         row.deleteLater()
 
+    # --- Notifications ----------------------------------------------------------------------
+
+    def _on_idle(self, ended: list[Job]) -> None:
+        if self.settings.notify and QApplication.activeWindow() is None:
+            self.notifier.show(*summary(ended))
+            QApplication.alert(self)
+
+    def _bring_to_front(self) -> None:
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self.notifier.dismiss()
+
     # --- Interface state --------------------------------------------------------------------
 
     def _set_notice(
@@ -357,6 +456,7 @@ class MainWindow(QMainWindow):
         busy: bool = False,
         action: tuple[str, Callable[[], None]] | None = None,
     ) -> None:
+        self._notice_about_input = False  # such a notice goes away when the link changes
         self.notice.setText(text)
         self.notice.setToolTip("")
         self.notice.setVisible(bool(text))
@@ -426,15 +526,16 @@ class MainWindow(QMainWindow):
     def dropEvent(self, event: QDropEvent) -> None:
         data = event.mimeData()
         event.acceptProposedAction()
-        self._receive(data.urls()[0].toString() if data.hasUrls() else data.text())
+        links = "\n".join(url.toString() for url in data.urls())
+        self._receive(links or data.text())
 
     def closeEvent(self, event) -> None:
         if active := len(self.queue.active()):
             answer = QMessageBox.question(
                 self,
                 "Quit?",
-                f"{active} unfinished download(s) will be abandoned and their partial files "
-                "deleted.",
+                f"{active} unfinished download(s) will stop now and resume the next time you "
+                f"open {APP_NAME}.",
             )
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
@@ -442,7 +543,10 @@ class MainWindow(QMainWindow):
         self._typing.stop()
         self._drop_prefetch()
         self._stop_listing()
+        self.queue.changed.disconnect(self._saving.start)
+        self._save_queue()  # before stopping: what is running now must resume next time
         self.queue.shutdown()
+        self.notifier.dismiss()
         self._save_settings()
         event.accept()
 

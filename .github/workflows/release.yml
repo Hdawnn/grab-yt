@@ -71,6 +71,15 @@ jobs:
           Invoke-Checked "dist\$setup" $silent
           if ((Get-FileHash "$app\ytdownloader.exe").Hash -eq $before) { throw "Not upgraded" }
           Invoke-Checked "$app\ytdownloader.exe" "--self-test"
+          $name = (Get-Item "$app\ytdownloader.exe").VersionInfo.FileDescription
+          if ($name -ne "GRAB-ytb") { throw "Unexpected program name: $name" }
+          $window = Start-Process "$app\ytdownloader.exe" -PassThru
+          Start-Sleep 8
+          $window.Refresh()
+          if ($window.HasExited) { throw "The app closed by itself" }
+          Write-Output "Window title: $($window.MainWindowTitle)"
+          Stop-Process $window
+          $window.WaitForExit()
           Invoke-Checked "$app\unins000.exe" $silent
           Write-Output "Upgrade from 1.0.0, self-test and uninstall succeeded"
 

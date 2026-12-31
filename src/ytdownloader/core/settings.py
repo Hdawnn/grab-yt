@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
+
+from .jsonfile import read_json, write_json
 
 BROWSERS = ("firefox", "chrome", "chromium", "edge", "brave", "opera", "vivaldi")
 
@@ -25,28 +26,23 @@ class Settings:
     embed_metadata: bool = True
     subtitles: bool = False
     skip_sponsors: bool = False
+    detailed_names: bool = False
+    notify: bool = True
 
     @classmethod
     def load(cls, path: Path) -> Settings:
         """A missing, corrupt or older file never prevents the app from starting."""
         settings = cls()
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return settings
-        if isinstance(data, dict):
-            for item in fields(cls):
-                if type(data.get(item.name)) is type(getattr(settings, item.name)):
-                    setattr(settings, item.name, data[item.name])
+        data = read_json(path, {})
+        for item in fields(cls):
+            if type(data.get(item.name)) is type(getattr(settings, item.name)):
+                setattr(settings, item.name, data[item.name])
         settings.parallel_downloads = min(max(settings.parallel_downloads, 1), 8)
         settings.rate_limit_kib = max(settings.rate_limit_kib, 0)
         return settings
 
     def save(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
-        temporary.replace(path)
+        write_json(path, asdict(self))
 
     @property
     def subtitle_codes(self) -> tuple[str, ...]:
