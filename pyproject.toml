@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ytdownloader"
+description = "Application de bureau pour télécharger des vidéos et de la musique (Windows, Linux)"
+readme = "README.md"
+requires-python = ">=3.11"
+dynamic = ["version"]
+dependencies = ["PySide6-Essentials>=6.8,<7", "certifi"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-qt>=4.4", "pytest-xdist>=3.6", "ruff>=0.9"]
+build = ["pyinstaller>=6.11"]
+
+[project.gui-scripts]
+ytdownloader = "ytdownloader.__main__:main"
+
+[tool.hatch.version]
+path = "src/ytdownloader/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ytdownloader"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PTH"]
+ignore = ["RUF001", "RUF002", "RUF003"] # typographie française
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["network: télécharge les vrais outils depuis GitHub (désactivé par défaut)"]
+addopts = "-m 'not network'"
