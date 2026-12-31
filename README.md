@@ -24,7 +24,7 @@ A fast, clean desktop app for Windows and Linux.
 
 ## Features
 
-| | |
+| Feature | What you get |
 | --- | --- |
 | **Direct download** | No analysis step. Details are fetched while you choose a format. |
 | **Video** | MP4, MKV or WebM, up to 8K when the source offers it |
@@ -122,8 +122,8 @@ flowchart LR
 
 grab-yt is the interface and the queue. Three open-source tools do the rest:
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) downloads, [ffmpeg](https://ffmpeg.org) merges and
-converts, and [Deno](https://deno.com) runs the scripts YouTube requires. They come from their
-official GitHub releases and are checked with SHA-256.
+converts, and [Deno](https://deno.com) runs the scripts YouTube requires. They are
+downloaded from GitHub, ffmpeg from the builds made by the yt-dlp team, and checked with SHA-256.
 
 To build the app or change it, see the [development guide](docs/DEVELOPMENT.md).
 
