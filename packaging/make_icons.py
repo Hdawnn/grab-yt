@@ -4,7 +4,7 @@ import io
 from pathlib import Path
 
 from PIL import Image
-from PySide6.QtCore import QBuffer, Qt
+from PySide6.QtCore import QBuffer, QByteArray, Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
 
@@ -13,19 +13,24 @@ source = Path(__file__).with_name("icon.svg")
 assets = Path(__file__).parent.parent / "src" / "ytdownloader" / "assets"
 
 
-def draw(size: int) -> Image.Image:
+CHECK = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 13 13"><path fill="none"
+stroke="{}" stroke-width="2" d="M2.5 6.5l3 3 5-6"/></svg>"""
+
+
+def draw(size: int, svg: bytes) -> Image.Image:
     image = QImage(size, size, QImage.Format.Format_ARGB32)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    QSvgRenderer(str(source)).render(painter)
+    QSvgRenderer(QByteArray(svg)).render(painter)
     painter.end()
     buffer = QBuffer()
     image.save(buffer, "PNG")
     return Image.open(io.BytesIO(buffer.data().data()))
 
 
-largest, *others = map(draw, SIZES)
+logo = source.read_bytes()
+largest, *others = (draw(size, logo) for size in SIZES)
 largest.save(assets / "icon.png", optimize=True)
 largest.save(
     assets / "icon.ico",
@@ -33,3 +38,5 @@ largest.save(
     append_images=others,
     bitmap_format="bmp",
 )
+for name, color in (("check-light", "#ffffff"), ("check-dark", "#0a0a0b")):
+    draw(52, CHECK.format(color).encode()).save(assets / f"{name}.png", optimize=True)

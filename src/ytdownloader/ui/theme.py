@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from string import Template
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
+_ASSETS = Path(__file__).parent.parent / "assets"
 _LIGHT = {
     "window": "#f4f4f5",
     "surface": "#ffffff",
@@ -36,6 +38,10 @@ QLabel#title { font-size: 15px; font-weight: 600; }
 QLabel#heading { font-size: 14px; font-weight: 600; }
 QLabel#muted { color: $muted; }
 QLabel#error { color: $danger; }
+QLineEdit { padding: 3px 5px; border: 1px solid $border; border-radius: 4px;
+  background: $surface; }
+QLineEdit:focus { border-color: $accent; }
+QSpinBox QLineEdit { padding: 0; border: none; }
 QLineEdit#url { padding: 8px 10px; font-size: 14px; border: 1px solid $border;
   border-radius: 5px; background: $surface; }
 QLineEdit#url:focus { border: 2px solid $accent; padding: 7px 9px; }
@@ -53,6 +59,8 @@ QProgressBar::chunk { border-radius: 3px; background: $accent; }
 QScrollArea, QWidget#plain { background: transparent; border: none; }
 QCheckBox::indicator:unchecked, QListWidget::indicator:unchecked { width: 13px; height: 13px;
   border: 1px solid $muted; border-radius: 3px; background: $surface; }
+QCheckBox::indicator:checked, QListWidget::indicator:checked { width: 13px; height: 13px;
+  border: 1px solid $accent; border-radius: 3px; background: $accent; image: url("$check"); }
 QListWidget { border: 1px solid $border; border-radius: 5px; background: $surface; }
 """)
 
@@ -65,7 +73,9 @@ def apply_theme(app: QApplication) -> None:
         dark = hints.colorScheme() == Qt.ColorScheme.Dark
         colors = _DARK if dark else _LIGHT
         app.setPalette(_palette(colors))
-        app.setStyleSheet(_STYLE.substitute(colors))
+        # The check mark is drawn on the accent, hence the opposite shade.
+        check = _ASSETS / ("check-dark.png" if dark else "check-light.png")
+        app.setStyleSheet(_STYLE.substitute(colors, check=check.as_posix()))
 
     hints.colorSchemeChanged.connect(refresh)
     refresh()
