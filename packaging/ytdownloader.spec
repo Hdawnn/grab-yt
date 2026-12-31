@@ -19,7 +19,9 @@ if sys.platform == "win32":  # Windows shows this name in notifications and in t
     )
 
     numbers = (*map(int, version.split(".")), 0)
-    names = {"FileDescription": "GRAB-ytb", "ProductName": "GRAB-ytb", "ProductVersion": version}
+    names = dict.fromkeys(("FileDescription", "ProductName"), "GRAB-ytb")
+    # Without FileVersion, .NET programs ignore every other field.
+    names |= dict.fromkeys(("FileVersion", "ProductVersion"), version)
     strings = [StringStruct(key, value) for key, value in names.items()]
     identity = VSVersionInfo(
         ffi=FixedFileInfo(filevers=numbers, prodvers=numbers),
