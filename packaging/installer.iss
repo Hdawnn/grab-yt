@@ -1,4 +1,4 @@
-; Installateur Windows, par utilisateur : aucun droit administrateur requis.
+; Per-user Windows installer: no administrator rights needed.
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
@@ -19,9 +19,6 @@ OutputBaseFilename=ytdownloader-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-
-[Languages]
-Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked

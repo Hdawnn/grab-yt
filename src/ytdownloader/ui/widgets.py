@@ -1,4 +1,4 @@
-"""Composants de la fenêtre principale."""
+"""Building blocks of the main window."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
-    QWidget,
 )
 
 from ..core.engine import child_environment
@@ -42,14 +41,14 @@ from .downloads import ACTIVE, Job, State
 
 def label(text: str = "", name: str = "") -> QLabel:
     widget = QLabel(text)
-    widget.setTextFormat(Qt.TextFormat.PlainText)  # les titres viennent d'Internet
+    widget.setTextFormat(Qt.TextFormat.PlainText)  # titles come from the Internet
     if name:
         widget.setObjectName(name)
     return widget
 
 
 class ElidedLabel(QLabel):
-    """Texte sur une ligne, tronqué selon la largeur disponible."""
+    """Single-line text, shortened to fit the available width."""
 
     def __init__(self, text: str = "", name: str = "") -> None:
         super().__init__()
@@ -77,77 +76,43 @@ class ElidedLabel(QLabel):
         self.setText(self.fontMetrics().elidedText(self._full, mode, max(self.width(), 40)))
 
 
-class MediaCard(QFrame):
-    """Aperçu de la vidéo analysée."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.setObjectName("card")
-        self._thumbnail = label(name="thumb")
-        self._thumbnail.setFixedSize(176, 99)
-        self._thumbnail.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.title = label(name="title")
-        self.title.setWordWrap(True)
-        self.title.setMaximumHeight(44)
-        self.details = label(name="muted")
-        self.playlist_button = QPushButton("Charger toute la playlist")
-        text = QVBoxLayout()
-        text.addWidget(self.title)
-        text.addWidget(self.details)
-        text.addStretch()
-        text.addWidget(self.playlist_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        layout = QHBoxLayout(self)
-        layout.addWidget(self._thumbnail)
-        layout.addSpacing(6)
-        layout.addLayout(text, 1)
-
-    def show_media(self, media: Media, in_playlist: bool) -> None:
-        self.title.setText(media.title)
-        best = media.qualities[0][0] if media.qualities else ""
-        available = f"jusqu'à {best}" if best else ""
-        parts = (media.author, format_duration(media.duration), available)
-        self.details.setText("  ·  ".join(p for p in parts if p))
-        self._thumbnail.setPixmap(QPixmap())
-        self.playlist_button.setVisible(in_playlist)
-
-    def show_thumbnail(self, data: bytes) -> None:
-        pixmap = QPixmap()
-        if not pixmap.loadFromData(data):
-            return
-        ratio = self.devicePixelRatioF()
-        pixmap = pixmap.scaled(
-            self._thumbnail.size() * ratio,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        pixmap.setDevicePixelRatio(ratio)
-        self._thumbnail.setPixmap(pixmap)
-
-
 class CollectionView(QFrame):
-    """Sélection des éléments d'une playlist ou d'une recherche."""
+    """Picks items from a playlist, a channel or search results."""
 
-    selection_changed = Signal(int)
+    download_requested = Signal()
+    load_all_requested = Signal()
+    closed = Signal()
 
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("card")
         self.title = ElidedLabel(name="title")
+        self.load_all = QPushButton("Load all videos")
+        self.load_all.clicked.connect(self.load_all_requested)
         self._toggle = QPushButton()
         self._toggle.clicked.connect(self._toggle_all)
+        close = QPushButton("Close")
+        close.clicked.connect(self.closed)
+        self.download = QPushButton()
+        self.download.setObjectName("primary")
+        self.download.clicked.connect(self.download_requested)
         self.list = QListWidget()
         self.list.setUniformItemSizes(True)
         self.list.itemChanged.connect(self._refresh)
         header = QHBoxLayout()
         header.addWidget(self.title, 1)
-        header.addWidget(self._toggle)
+        for button in (self.load_all, self._toggle, close, self.download):
+            header.addWidget(button)
         layout = QVBoxLayout(self)
         layout.addLayout(header)
         layout.addWidget(self.list, 1)
+        self.setMinimumHeight(190)
 
-    def show_collection(self, collection: Collection) -> None:
-        self.title.set_text(f"{collection.title}  ({len(collection.entries)})")
-        # Une playlist se prend en entier ; une recherche se choisit.
+    def show_collection(self, collection: Collection, partial: bool = False) -> None:
+        count = len(collection.entries)
+        self.title.set_text(f"{collection.title}  ({f'latest {count}' if partial else count})")
+        self.load_all.setVisible(partial)
+        # A playlist is taken whole; search results are picked one by one.
         state = Qt.CheckState.Unchecked if collection.is_search else Qt.CheckState.Checked
         self.list.blockSignals(True)
         self.list.clear()
@@ -181,22 +146,20 @@ class CollectionView(QFrame):
 
     def _refresh(self) -> None:
         count = sum(map(self._checked, self._items()))
-        self._toggle.setText(
-            "Tout désélectionner" if count == self.list.count() else "Tout sélectionner"
-        )
-        self.selection_changed.emit(count)
+        self._toggle.setText("Select none" if count == self.list.count() else "Select all")
+        self.download.setText(f"Download {count}" if count else "Download")
+        self.download.setEnabled(count > 0)
 
 
 class OptionsPanel(QFrame):
-    """Choix du type, du format, de la qualité et des ajouts."""
+    """Chooses the type, format, quality and extras."""
 
     def __init__(self, settings: Settings) -> None:
         super().__init__()
         self.setObjectName("card")
         self._settings = settings
-        self._qualities: tuple[tuple[str, int], ...] = ()
-        self._video = QPushButton("Vidéo")
-        self._audio = QPushButton("Musique / audio")
+        self._video = QPushButton("Video")
+        self._audio = QPushButton("Music / audio")
         group = QButtonGroup(self)
         for button in (self._video, self._audio):
             button.setCheckable(True)
@@ -205,15 +168,15 @@ class OptionsPanel(QFrame):
         self.format = QComboBox()
         self.format.setAccessibleName("Format")
         self.quality = QComboBox()
-        self.quality.setAccessibleName("Qualité")
+        self.quality.setAccessibleName("Quality")
         self._hint = label(name="muted")
         self._hint.setWordWrap(True)
-        self.metadata = QCheckBox("Métadonnées et miniature")
+        self.metadata = QCheckBox("Metadata and thumbnail")
         self.metadata.setChecked(settings.embed_metadata)
-        self.subtitles = QCheckBox("Sous-titres")
+        self.subtitles = QCheckBox("Subtitles")
         self.subtitles.setChecked(settings.subtitles)
-        self.sponsors = QCheckBox("Retirer les segments sponsorisés")
-        self.sponsors.setToolTip("Utilise la base communautaire SponsorBlock (YouTube uniquement).")
+        self.sponsors = QCheckBox("Remove sponsored segments")
+        self.sponsors.setToolTip("Uses the community SponsorBlock database (YouTube only).")
         self.sponsors.setChecked(settings.skip_sponsors)
 
         kinds = QHBoxLayout()
@@ -230,7 +193,7 @@ class OptionsPanel(QFrame):
         layout.addLayout(kinds, 0, 0, 1, 4)
         layout.addWidget(label("Format"), 1, 0)
         layout.addWidget(self.format, 1, 1)
-        layout.addWidget(label("Qualité"), 1, 2)
+        layout.addWidget(label("Quality"), 1, 2)
         layout.addWidget(self.quality, 1, 3)
         layout.addWidget(self._hint, 2, 0, 1, 4)
         layout.addLayout(extras, 3, 0, 1, 4)
@@ -245,11 +208,6 @@ class OptionsPanel(QFrame):
 
     def set_kind(self, kind: Kind) -> None:
         (self._video if kind is Kind.VIDEO else self._audio).setChecked(True)
-
-    def set_available(self, qualities: tuple[tuple[str, int], ...]) -> None:
-        """Limite le choix aux définitions réelles de la vidéo (vide : paliers usuels)."""
-        self._qualities = qualities
-        self._refill_qualities()
 
     def options(self) -> DownloadOptions:
         video = self.kind is Kind.VIDEO
@@ -292,30 +250,29 @@ class OptionsPanel(QFrame):
         container = self.format.currentData()
         previous = self.quality.currentText()
         self.quality.clear()
-        self.quality.addItem("Meilleure disponible", None)
+        self.quality.addItem("Best available", None)
         if self.kind is Kind.VIDEO:
-            choices = self._qualities or tuple((f"{h}p", h) for h in VIDEO_HEIGHTS)
-            for text, height in choices:
-                self.quality.addItem(text, height)
+            for height in VIDEO_HEIGHTS:
+                self.quality.addItem(f"Up to {height}p", height)
         elif container == "mp3":
             for bitrate in MP3_BITRATES:
-                self.quality.addItem(f"{bitrate} kbit/s", bitrate)
+                self.quality.addItem(f"{bitrate} kbps", bitrate)
         self.quality.setCurrentIndex(max(self.quality.findText(previous), 0))
         self.quality.setEnabled(self.quality.count() > 1)
         hints = {
-            "mp4": "H.264 jusqu'en 1080p, lu partout. Au-delà, YouTube fournit du VP9 ou de l'AV1.",
-            "mkv": "Conserve les meilleures pistes sans contrainte de compatibilité.",
-            "webm": "Bascule en MKV si la source ne propose pas de pistes WebM.",
-            "mp3": "La source est déjà compressée : 320 kbit/s alourdit sans améliorer.",
-            "original": "Meilleure fidélité possible : la piste est copiée telle quelle.",
-            "flac": "Fichier volumineux, sans gain : la source est déjà compressée.",
-            "wav": "Fichier très volumineux, sans gain : la source est déjà compressée.",
+            "mp4": "H.264 up to 1080p, plays everywhere. Above that, YouTube uses VP9 or AV1.",
+            "mkv": "Keeps the best tracks, whatever their codec.",
+            "webm": "Falls back to MKV when the source has no WebM tracks.",
+            "mp3": "The source is already compressed: 320 kbps adds size, not quality.",
+            "original": "Highest fidelity: the track is copied as is.",
+            "flac": "Large file with no gain: the source is already compressed.",
+            "wav": "Very large file with no gain: the source is already compressed.",
         }
-        self._hint.setText(hints.get(container, "Réencodage évité quand la source s'y prête."))
+        self._hint.setText(hints.get(container, "Copied without re-encoding when possible."))
 
 
 class JobRow(QFrame):
-    """Ligne de la file de téléchargements."""
+    """A row of the download queue."""
 
     cancel_requested = Signal(object)
     retry_requested = Signal(object)
@@ -325,19 +282,20 @@ class JobRow(QFrame):
         super().__init__()
         self.setObjectName("card")
         self.job = job
+        self.title = ElidedLabel(name="heading")
         self.status = ElidedLabel(name="muted")
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
         self.bar.setTextVisible(False)
-        self.cancel = self._button("Annuler", lambda: self.cancel_requested.emit(job))
-        self.retry = self._button("Reprendre", lambda: self.retry_requested.emit(job))
-        self.details = self._button("Détails", self._show_details)
-        self.open = self._button("Ouvrir", self._open_file)
-        self.folder = self._button("Dossier", self._open_folder)
-        self.remove = self._button("Retirer", lambda: self.remove_requested.emit(job))
+        self.cancel = self._button("Cancel", lambda: self.cancel_requested.emit(job))
+        self.retry = self._button("Resume", lambda: self.retry_requested.emit(job))
+        self.details = self._button("Details", self._show_details)
+        self.open = self._button("Open", self._open_file)
+        self.folder = self._button("Folder", self._open_folder)
+        self.remove = self._button("Remove", lambda: self.remove_requested.emit(job))
         text = QVBoxLayout()
         text.setSpacing(4)
-        text.addWidget(ElidedLabel(job.media.title, "heading"))
+        text.addWidget(self.title)
         text.addWidget(self.status)
         text.addWidget(self.bar)
         layout = QHBoxLayout(self)
@@ -358,9 +316,10 @@ class JobRow(QFrame):
 
     def refresh(self) -> None:
         job, state = self.job, self.job.state
+        self.title.set_text(job.title)
         self.cancel.setVisible(state in ACTIVE)
         self.retry.setVisible(state in (State.FAILED, State.CANCELLED))
-        self.retry.setText("Réessayer" if state is State.FAILED else "Reprendre")
+        self.retry.setText("Try again" if state is State.FAILED else "Resume")
         self.details.setVisible(state is State.FAILED or bool(job.message))
         self.open.setVisible(state is State.DONE)
         self.folder.setVisible(state is State.DONE)
@@ -376,28 +335,28 @@ class JobRow(QFrame):
     def _status_text(self) -> str:
         job, tracker = self.job, self.job.tracker
         if job.state is State.QUEUED:
-            return "En attente"
+            return "Waiting"
         if job.state is State.CANCELLED:
-            return f"Annulé à {tracker.fraction:.0%}"
+            return f"Cancelled at {tracker.fraction:.0%}"
         if job.state is State.FAILED:
             return job.message
         if job.state is State.DONE:
-            return job.message or "Terminé"
+            return job.message or "Done"
         if tracker.step:
             return tracker.step
         if not tracker.fraction:
-            return "Préparation"
+            return "Fetching video info"
         parts = [f"{tracker.fraction:.0%}"]
         if tracker.speed:
             parts.append(f"{format_size(tracker.speed)}/s")
         if tracker.eta is not None:
-            parts.append(f"reste {format_duration(tracker.eta)}")
+            parts.append(f"{format_duration(tracker.eta)} left")
         return "  ·  ".join(parts)
 
     def _show_details(self) -> None:
         box = QMessageBox(self.window())
         box.setIcon(QMessageBox.Icon.Information)
-        box.setWindowTitle("Détails")
+        box.setWindowTitle("Details")
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setText(self.job.message)
         box.setInformativeText(self.job.tracker.error[:600])
@@ -410,7 +369,7 @@ class JobRow(QFrame):
     def _open_folder(self) -> None:
         path = Path(self.job.tracker.filepath)
         if sys.platform == "win32" and path.exists():
-            # explorer exige cette syntaxe exacte ; un nom de fichier Windows exclut les guillemets.
+            # explorer needs this exact syntax; Windows file names cannot contain quotes.
             subprocess.Popen(f'explorer /select,"{path}"')
         else:
             open_path(path.parent)
@@ -429,17 +388,3 @@ def open_path(path: Path) -> None:
         except OSError:
             pass
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-
-
-def empty_state() -> QWidget:
-    widget = QWidget()
-    layout = QVBoxLayout(widget)
-    title = label("Colle un lien, ou tape une recherche", "title")
-    text = label("Vidéo, playlist, chaîne, Short ou titre YouTube Music.", "muted")
-    layout.addStretch()
-    for item in (title, text):
-        item.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(item)
-    layout.addStretch()
-    widget.setMinimumSize(QSize(0, 120))
-    return widget

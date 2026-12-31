@@ -1,4 +1,4 @@
-"""Préférences persistées en JSON."""
+"""Preferences stored as JSON."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ class Settings:
     rate_limit_kib: int = 0
     cookies_browser: str = ""
     cookies_file: str = ""
-    subtitle_languages: str = "fr, en"
+    subtitle_languages: str = "en"
     auto_subtitles: bool = False
     nightly_engine: bool = False
     kind: str = "video"
@@ -28,7 +28,7 @@ class Settings:
 
     @classmethod
     def load(cls, path: Path) -> Settings:
-        """Un fichier absent, corrompu ou d'une autre version ne bloque jamais le démarrage."""
+        """A missing, corrupt or older file never prevents the app from starting."""
         settings = cls()
         try:
             data = json.loads(path.read_text(encoding="utf-8"))

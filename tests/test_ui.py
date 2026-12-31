@@ -33,7 +33,7 @@ class FakeEngine(Engine):
 
 @pytest.fixture
 def window(qtbot, tmp_path, monkeypatch):
-    # pytest-qt ferme la fenêtre : la confirmation doit répondre toute seule.
+    # pytest-qt closes the window, so the confirmation has to answer itself.
     yes = QMessageBox.StandardButton.Yes
     monkeypatch.setattr(QMessageBox, "question", lambda *_: yes)
     settings = Settings(destination=str(tmp_path / "out"), parallel_downloads=2)
@@ -53,54 +53,145 @@ def job(window, name, **kwargs):
     )
 
 
-def analyze(qtbot, window, url, page):
-    window.url.setText(url)
-    window.analyze()
-    qtbot.waitUntil(lambda: window.stack.currentWidget() is page, timeout=5000)
+def wait_done(qtbot, window, count=1):
+    jobs = window.queue.jobs
+    qtbot.waitUntil(
+        lambda: len(jobs) == count and all(j.state is State.DONE for j in jobs), timeout=8000
+    )
 
 
-def test_video_from_url_to_file(qtbot, window):
-    assert not window.download_button.isEnabled()
-    analyze(qtbot, window, "https://x.test/ok", window.card)
-    assert window.card.title.text() == "Clip <b>é</b>"
-    assert window.card.title.textFormat() == Qt.TextFormat.PlainText
-    assert [window.options.quality.itemText(i) for i in range(2)] == [
-        "Meilleure disponible",
-        "1080p",
-    ]
+def watch(video_id):
+    return f"https://www.youtube.com/watch?v={video_id}"
+
+
+def test_pasted_video_is_looked_up_then_downloaded(qtbot, window):
+    window._receive(watch("prefetched0"))
+    assert window._prefetch.running  # started before any click
+    qtbot.waitUntil(lambda: window.notice.text().startswith("Ready"), timeout=5000)
+    assert window.notice.text() == "Ready: Clip <b>é</b>  ·  1:01"
+    assert window.notice.textFormat() == Qt.TextFormat.PlainText
     window.download_button.click()
-    download = window.queue.jobs[0]
-    qtbot.waitUntil(lambda: download.state is State.DONE, timeout=5000)
-    assert [p.name for p in Path(window.settings.destination).iterdir()] == ["ok.mp4"]
+    assert window.url.text() == ""
+    wait_done(qtbot, window)
+    assert "reused lookup" in window.queue.jobs[0].log
+    assert [p.name for p in Path(window.settings.destination).iterdir()] == ["prefetched0.mp4"]
     window.clear.click()
     assert not window.queue.jobs
 
 
-def test_playlist_selection(qtbot, window):
-    analyze(qtbot, window, "https://x.test/playlist", window.collection)
-    window.collection.list.item(1).setCheckState(Qt.CheckState.Unchecked)
-    assert window.download_button.text() == "Télécharger (2)"
+def test_download_waits_for_running_lookup(qtbot, window):
+    window._receive(watch("lookupslow0"))
     window.download_button.click()
+    download = window.queue.jobs[0]
+    assert (download.state, download._process) == (State.RUNNING, None)
+    wait_done(qtbot, window)
+    assert "reused lookup" in download.log
+
+
+def test_cancel_while_waiting_for_lookup(qtbot, window):
+    window._receive(watch("lookupslow0"))
+    window.download_button.click()
+    download = window.queue.jobs[0]
+    download.cancel()
+    assert download.state is State.CANCELLED
+    window.queue.retry(download)
+    wait_done(qtbot, window)
+    assert "own extraction" in download.log
+
+
+def test_enter_downloads_without_any_lookup(qtbot, window):
+    window.url.setText(watch("direct00000"))
+    qtbot.keyClick(window.url, Qt.Key.Key_Return)
+    assert window._prefetch is None
+    wait_done(qtbot, window)
+    download = window.queue.jobs[0]
+    assert "own extraction" in download.log
+    assert window._rows[download].title.full_text() == "Real title"
+
+
+def test_expired_lookup_falls_back_to_the_url(qtbot, window):
+    window._receive(watch("expired0000"))
+    qtbot.waitUntil(lambda: not window._prefetch.running, timeout=5000)
+    window.submit()
+    wait_done(qtbot, window)
+    download = window.queue.jobs[0]
+    assert "own extraction" in download.log
+    assert not download.message
+
+
+def test_failed_lookup_is_silent_until_download(qtbot, window):
+    window._receive(watch("fail0000000"))
+    qtbot.waitUntil(lambda: not window._prefetch.running, timeout=5000)
+    assert window.notice.text() == ""
+    window.submit()
+    failing = window.queue.jobs[0]
+    qtbot.waitUntil(lambda: failing.state is State.FAILED, timeout=5000)
+    assert "Private" in failing.message
+
+
+def test_changing_the_link_replaces_the_lookup(qtbot, window):
+    window._receive(watch("lookupslow0"))
+    first = window._prefetch
+    window._receive(watch("prefetched0"))
+    assert not first.running
+    assert window._prefetch.url == watch("prefetched0")
+    window._receive("some words")
+    assert window._prefetch is None
+
+
+def test_playlist_selection(qtbot, window):
+    window.url.setText("https://x.test/playlist")
+    window.submit()
+    qtbot.waitUntil(window.collection.isVisible, timeout=5000)
+    window.collection.list.item(1).setCheckState(Qt.CheckState.Unchecked)
+    assert window.collection.download.text() == "Download 2"
+    window.collection.download.click()
+    assert not window.collection.isVisible()
     jobs = window.queue.jobs
-    assert [(j.index, j.destination.name) for j in jobs] == [
-        (1, "Ma_ playlist"),
-        (3, "Ma_ playlist"),
-    ]
-    qtbot.waitUntil(lambda: all(j.state is State.DONE for j in jobs), timeout=5000)
+    folder = "My_ playlist"
+    assert [(j.index, j.destination.name) for j in jobs] == [(1, folder), (3, folder)]
+    wait_done(qtbot, window, 2)
 
 
-def test_analysis_error_is_explained(qtbot, window):
+def test_video_from_playlist_offers_the_rest(qtbot, window):
+    window.url.setText(watch("direct00000") + "&list=PL1")
+    window.submit()
+    assert len(window.queue.jobs) == 1
+    window.notice_button.click()
+    qtbot.waitUntil(window.collection.isVisible, timeout=5000)
+    assert window.collection.list.count() == 3
+
+
+def test_channel_shows_latest_videos_first(qtbot, window):
+    window.url.setText("https://www.youtube.com/@name")
+    window.submit()
+    qtbot.waitUntil(window.collection.isVisible, timeout=5000)
+    assert window.collection.list.count() == 100
+    assert "latest 100" in window.collection.title.full_text()
+    window.collection.load_all.click()
+    qtbot.waitUntil(lambda: window.collection.list.count() == 130, timeout=5000)
+    assert not window.collection.load_all.isVisible()
+
+
+def test_single_video_from_another_site_downloads_directly(qtbot, window):
+    window.url.setText("https://x.test/ok")
+    window.submit()
+    wait_done(qtbot, window)
+    assert "reused lookup" in window.queue.jobs[0].log
+
+
+def test_listing_error_is_explained(qtbot, window):
     window.url.setText("https://x.test/fail")
-    window.analyze()
-    qtbot.waitUntil(lambda: "privée" in window.notice.text(), timeout=5000)
-    assert window.analyze_button.text() == "Analyser"
+    window.submit()
+    qtbot.waitUntil(lambda: "Private" in window.notice.text(), timeout=5000)
+    assert not window.notice_button.isVisible()
 
 
 def test_failure_then_removal(qtbot, window):
     failing = job(window, "fail")
     window.queue.add(failing)
     qtbot.waitUntil(lambda: failing.state is State.FAILED, timeout=5000)
-    assert "privée" in failing.message
+    assert "Private" in failing.message
     assert "Private video" in failing.log
     window.queue.remove(failing)
     assert not any(Path(window.settings.destination).iterdir())
@@ -110,7 +201,7 @@ def test_parallel_limit_cancel_and_resume(qtbot, window):
     jobs = [job(window, f"slow{i}") for i in range(3)]
     for item in jobs:
         assert window.queue.add(item)
-    assert not window.queue.add(job(window, "slow0"))  # doublon
+    assert not window.queue.add(job(window, "slow0"))  # duplicate
     states = lambda: [j.state for j in jobs]  # noqa: E731
     assert states() == [State.RUNNING, State.RUNNING, State.QUEUED]
     qtbot.waitUntil(lambda: jobs[0].tracker.fraction > 0, timeout=5000)
@@ -118,7 +209,7 @@ def test_parallel_limit_cancel_and_resume(qtbot, window):
     jobs[0].cancel()
     qtbot.waitUntil(lambda: jobs[2].state is State.RUNNING, timeout=5000)
     assert jobs[0].state is State.CANCELLED
-    assert (jobs[0]._temp_dir / "piste.part").exists()  # conservé pour la reprise
+    assert (jobs[0]._temp_dir / "track.part").exists()  # kept for resuming
 
     window.queue.cancel_all()
     qtbot.waitUntil(lambda: states() == [State.CANCELLED] * 3, timeout=5000)
@@ -139,7 +230,7 @@ def test_quitting_leaves_no_partial_file(qtbot, window, monkeypatch):
     assert not any(Path(window.settings.destination).iterdir())
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="groupes de processus POSIX")
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
 def test_cancel_kills_child_processes(qtbot, window, tmp_path):
     marker = f"300.{id(window)}"
     script = tmp_path / "parent.py"
@@ -157,8 +248,8 @@ def test_cancel_kills_child_processes(qtbot, window, tmp_path):
 
 
 def test_unwritable_destination_fails_cleanly(window, tmp_path):
-    (tmp_path / "fichier").write_text("")
-    broken = Job(Media("https://x.test/ok", "x"), DownloadOptions(), tmp_path / "fichier" / "sous")
+    (tmp_path / "file").write_text("")
+    broken = Job(Media("https://x.test/ok", "x"), DownloadOptions(), tmp_path / "file" / "sub")
     window.queue.add(broken)
     assert broken.state is State.FAILED
 

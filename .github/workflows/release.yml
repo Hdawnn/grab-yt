@@ -1,6 +1,6 @@
 name: Release
 
-# Publier une version : pousser un tag vX.Y.Z, ou créer la release depuis la page GitHub.
+# To publish a version, push a vX.Y.Z tag or create the release from the GitHub page.
 on:
   push:
     tags: ["v*"]
@@ -29,26 +29,50 @@ jobs:
       - run: pip install .[build]
       - run: pyinstaller --noconfirm packaging/ytdownloader.spec
 
-      - name: Contrôle et archive (Linux)
+      - name: Check and package (Linux)
         if: runner.os == 'Linux'
         run: |
           QT_QPA_PLATFORM=offscreen dist/ytdownloader/ytdownloader --self-test
           cp packaging/install.sh dist/
           tar -C dist -czf dist/ytdownloader-linux-x64.tar.gz ytdownloader install.sh
 
-      - name: Contrôle, archive et installateur (Windows)
+      - name: Check and package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $check = Start-Process dist/ytdownloader/ytdownloader.exe --self-test -Wait -PassThru
-          if ($check.ExitCode -ne 0) { throw "Échec du contrôle de l'exécutable" }
+          if ($check.ExitCode -ne 0) { throw "The executable failed its self-test" }
           Compress-Archive dist/ytdownloader dist/ytdownloader-windows-x64-portable.zip
           choco install innosetup -y --no-progress
           $iscc = Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Select-Object -First 1
           $version = python -c "import ytdownloader; print(ytdownloader.__version__)"
           & $iscc.FullName "/DAppVersion=$version" packaging\installer.iss
-          if ($LASTEXITCODE -ne 0) { throw "Échec de l'installateur" }
+          if ($LASTEXITCODE -ne 0) { throw "The installer could not be built" }
+
+      - name: Install over 1.0.0, run, uninstall (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Invoke-Checked($file, $arguments) {
+            $process = Start-Process $file $arguments -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "$file exited with $($process.ExitCode)" }
+          }
+          $setup = "ytdownloader-windows-x64-setup.exe"
+          $silent = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+          $app = "$env:LOCALAPPDATA\Programs\GRAB-ytb"
+          gh release download v1.0.0 --pattern $setup --dir previous
+          if ($LASTEXITCODE -ne 0) { throw "Could not download the previous version" }
+          Invoke-Checked "previous\$setup" $silent
+          $before = (Get-FileHash "$app\ytdownloader.exe").Hash
+          Invoke-Checked "dist\$setup" $silent
+          if ((Get-FileHash "$app\ytdownloader.exe").Hash -eq $before) { throw "Not upgraded" }
+          Invoke-Checked "$app\ytdownloader.exe" "--self-test"
+          Invoke-Checked "$app\unins000.exe" $silent
+          Write-Output "Upgrade from 1.0.0, self-test and uninstall succeeded"
 
       - uses: actions/upload-artifact@v6
         with:
@@ -70,7 +94,7 @@ jobs:
         with:
           path: files
           merge-multiple: true
-      - name: Publier les fichiers, que la release existe déjà ou non
+      - name: Publish the files, whether or not the release already exists
         run: |
           gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes

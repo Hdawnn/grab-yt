@@ -1,4 +1,4 @@
-"""Fenêtre des réglages."""
+"""Settings dialog."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ class SettingsDialog(QDialog):
 
     def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Réglages")
+        self.setWindowTitle("Settings")
         self.setMinimumWidth(520)
         self._settings = settings
 
@@ -39,47 +39,47 @@ class SettingsDialog(QDialog):
         self.rate = QSpinBox()
         self.rate.setRange(0, 1_000_000)
         self.rate.setSingleStep(500)
-        self.rate.setSuffix(" Kio/s")
-        self.rate.setSpecialValueText("Illimité")
+        self.rate.setSuffix(" KiB/s")
+        self.rate.setSpecialValueText("Unlimited")
         self.rate.setValue(settings.rate_limit_kib)
-        self.rate.setToolTip("Limite appliquée à chaque téléchargement.")
+        self.rate.setToolTip("Applies to each download.")
         self.languages = QLineEdit(settings.subtitle_languages)
-        self.languages.setPlaceholderText("fr, en")
-        self.auto_subtitles = QCheckBox("Inclure les sous-titres générés automatiquement")
+        self.languages.setPlaceholderText("en, fr")
+        self.auto_subtitles = QCheckBox("Include automatically generated subtitles")
         self.auto_subtitles.setChecked(settings.auto_subtitles)
         self.browser = QComboBox()
-        self.browser.addItem("Aucun", "")
+        self.browser.addItem("None", "")
         for name in BROWSERS:
             self.browser.addItem(name.capitalize(), name)
         self.browser.setCurrentIndex(max(self.browser.findData(settings.cookies_browser), 0))
         self.cookies = QLineEdit(settings.cookies_file)
-        self.cookies.setPlaceholderText("Facultatif, prioritaire sur le navigateur")
-        browse = QPushButton("Choisir…")
+        self.cookies.setPlaceholderText("Optional, used instead of the browser")
+        browse = QPushButton("Browse…")
         browse.clicked.connect(self._browse)
         cookies_row = QHBoxLayout()
         cookies_row.addWidget(self.cookies, 1)
         cookies_row.addWidget(browse)
-        self.nightly = QCheckBox("Version quotidienne de yt-dlp (corrige YouTube plus vite)")
+        self.nightly = QCheckBox("Daily yt-dlp builds (faster YouTube fixes)")
         self.nightly.setChecked(settings.nightly_engine)
-        update = QPushButton("Mettre à jour les outils")
+        update = QPushButton("Update tools")
         update.clicked.connect(self._update)
 
         form = QFormLayout()
-        form.addRow("Téléchargements simultanés", self.parallel)
-        form.addRow("Débit maximal", self.rate)
-        form.addRow("Langues des sous-titres", self.languages)
+        form.addRow("Parallel downloads", self.parallel)
+        form.addRow("Speed limit", self.rate)
+        form.addRow("Subtitle languages", self.languages)
         form.addRow("", self.auto_subtitles)
-        form.addRow("Cookies du navigateur", self.browser)
-        form.addRow("Fichier de cookies", cookies_row)
+        form.addRow("Browser cookies", self.browser)
+        form.addRow("Cookies file", cookies_row)
         form.addRow("", self._note())
-        form.addRow("Moteur", self.nightly)
+        form.addRow("Engine", self.nightly)
         form.addRow("", update)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
         for kind, text in (
-            (QDialogButtonBox.StandardButton.Save, "Enregistrer"),
-            (QDialogButtonBox.StandardButton.Cancel, "Annuler"),
+            (QDialogButtonBox.StandardButton.Save, "Save"),
+            (QDialogButtonBox.StandardButton.Cancel, "Cancel"),
         ):
             buttons.button(kind).setText(text)
             buttons.button(kind).setIcon(QIcon())
@@ -93,9 +93,9 @@ class SettingsDialog(QDialog):
     @staticmethod
     def _note() -> QWidget:
         note = label(
-            "Utile pour les vidéos auxquelles ton compte a accès, ou si YouTube demande une "
-            "vérification. Un usage intensif avec un compte connecté peut entraîner sa suspension. "
-            "Sous Windows, Firefox est le choix fiable.",
+            "For videos your account can access, or when YouTube asks for verification. Heavy use "
+            "with a signed-in account can get it suspended. On Windows, Firefox is the reliable "
+            "choice.",
             "muted",
         )
         note.setWordWrap(True)
@@ -116,6 +116,6 @@ class SettingsDialog(QDialog):
         self.update_requested.emit()
 
     def _browse(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Fichier de cookies", "", "Cookies (*.txt)")
+        path, _ = QFileDialog.getOpenFileName(self, "Cookies file", "", "Cookies (*.txt)")
         if path:
             self.cookies.setText(path)

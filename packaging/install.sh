@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installe l'application pour l'utilisateur courant. Désinstallation : ./install.sh --uninstall
+# Installs the app for the current user. To uninstall: ./install.sh --uninstall
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -12,7 +12,7 @@ rm -rf "$app"
 if [ "${1:-}" = "--uninstall" ]; then
     rm -f "$entry" "$icon"
     rm -rf "$data/ytdownloader/tools"
-    echo "Application désinstallée."
+    echo "App uninstalled."
     exit 0
 fi
 
@@ -23,10 +23,10 @@ cat > "$entry" <<EOF
 [Desktop Entry]
 Type=Application
 Name=GRAB-ytb
-Comment=Télécharger des vidéos et de la musique
+Comment=Download videos and music
 Exec="$app/ytdownloader"
 Icon=ytdownloader
 Categories=AudioVideo;Network;
 StartupWMClass=ytdownloader
 EOF
-echo "Installé. Lance « GRAB-ytb » depuis le menu des applications."
+echo "Installed. Start GRAB-ytb from the applications menu."

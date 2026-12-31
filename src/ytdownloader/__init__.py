@@ -1,4 +1,4 @@
-"""Téléchargeur de vidéos et de musique pour le bureau."""
+"""Desktop video and music downloader."""
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 APP_NAME = "GRAB-ytb"

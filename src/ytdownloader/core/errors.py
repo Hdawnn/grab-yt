@@ -1,4 +1,4 @@
-"""Messages d'erreur compréhensibles, avec l'action à mener."""
+"""Clear error messages that say what to do next."""
 
 from __future__ import annotations
 
@@ -7,46 +7,45 @@ import re
 _RULES: tuple[tuple[str, str], ...] = (
     (
         r"not a bot|HTTP Error 429|Too Many Requests",
-        "YouTube limite ta connexion. Attends un peu, ou choisis ton navigateur dans "
-        "Réglages > Cookies.",
+        "YouTube is limiting your connection. Wait a little, or pick your browser in "
+        "Settings > Browser cookies.",
     ),
     (
         r"confirm your age|age.restricted|inappropriate for some users",
-        "Vidéo soumise à une limite d'âge : choisis un navigateur connecté dans "
-        "Réglages > Cookies.",
+        "Age-restricted video: pick a signed-in browser in Settings > Browser cookies.",
     ),
     (
         r"members.only|join this channel",
-        "Vidéo réservée aux membres de la chaîne : choisis un navigateur connecté dans "
-        "Réglages > Cookies.",
+        "Members-only video: pick a signed-in browser in Settings > Browser cookies.",
     ),
-    (r"private video|video is private", "Vidéo privée : ton compte doit y avoir accès."),
-    (r"DRM", "Contenu protégé par DRM : le téléchargement est impossible."),
+    (r"private video|video is private", "Private video: your account needs access to it."),
+    (r"live stream in progress", "Live stream in progress: try again once it has ended."),
+    (r"\bDRM\b", "DRM-protected content cannot be downloaded."),
     (
         r"not (made this video )?available in your country|geo.?restrict",
-        "Vidéo indisponible dans ton pays.",
+        "This video is not available in your country.",
     ),
-    (r"premieres in|live event will begin", "La diffusion n'a pas encore commencé."),
+    (r"premieres in|live event will begin", "This broadcast has not started yet."),
     (
         r"could not (find|copy).*cookies|failed to decrypt|cookies? database",
-        "Cookies illisibles : ferme le navigateur, ou utilise Firefox ou un fichier de cookies.",
+        "Cookies could not be read: close the browser, or use Firefox or a cookies file.",
     ),
-    (r"No space left|not enough space|Errno 28", "Espace disque insuffisant."),
-    (r"Permission denied|Errno 13", "Écriture refusée dans le dossier de destination."),
-    (r"Unsupported URL|is not a valid URL", "Cette adresse n'est pas prise en charge."),
+    (r"No space left|not enough space|Errno 28", "Not enough disk space."),
+    (r"Permission denied|Errno 13", "The destination folder is not writable."),
+    (r"Unsupported URL|is not a valid URL", "This link is not supported."),
     (
         r"video (is )?(unavailable|not available|has been removed)|no longer available"
         r"|HTTP Error 404",
-        "Vidéo introuvable ou supprimée.",
+        "Video not found or removed.",
     ),
     (
         r"Failed to resolve|name resolution|getaddrinfo|Network is unreachable|timed out"
         r"|Connection (refused|reset)",
-        "Connexion impossible : vérifie ton accès à Internet.",
+        "Connection failed: check your Internet access.",
     ),
     (
         r"Requested format is not available|nsig|signature extraction|HTTP Error 403",
-        "YouTube a refusé le flux. Mets à jour les outils dans Réglages, puis réessaie.",
+        "YouTube refused the stream. Update the tools in Settings, then try again.",
     ),
 )
 
@@ -56,4 +55,4 @@ def explain(raw: str) -> str:
         if re.search(pattern, raw, re.IGNORECASE):
             return message
     first_line = re.sub(r"^\[[^\]]+\]\s*", "", raw.strip().split("\n")[0])
-    return first_line[:200] or "Échec inattendu. Consulte les détails."
+    return first_line[:200] or "Unexpected failure. See the details."

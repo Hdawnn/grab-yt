@@ -1,87 +1,92 @@
 # GRAB-ytb
 
-Application de bureau pour Windows et Linux qui télécharge des vidéos et de la musique depuis
-YouTube, YouTube Music et les autres sites pris en charge par
-[yt-dlp](https://github.com/yt-dlp/yt-dlp).
+Desktop app for Windows and Linux that downloads videos and music from YouTube, YouTube Music and
+the other sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 
-## Fonctions
+## Features
 
-- **Vidéo** : MP4, MKV ou WebM, dans toutes les définitions proposées par la source (jusqu'à 8K).
-- **Audio** : MP3 (128 à 320 kbit/s), M4A, Opus, FLAC, WAV ou piste originale sans réencodage.
-- **Playlists, chaînes et recherche**, avec sélection des éléments.
-- Téléchargements parallèles, annulation, reprise là où le transfert s'était arrêté.
-- Métadonnées, miniature, chapitres, sous-titres, retrait des segments sponsorisés.
-- Mise à jour automatique de yt-dlp, sans réinstaller l'application.
+- **Paste, then Download**: no analysis step. Video details are fetched in the background as soon
+  as a link is pasted, and the download reuses them.
+- **Video**: MP4, MKV or WebM, up to 8K when the source offers it.
+- **Audio**: MP3 (128 to 320 kbps), M4A, Opus, FLAC, WAV or the original track.
+- **Playlists, channels and search**, with a list to pick from.
+- Parallel downloads that can be cancelled, then resumed where they stopped.
+- Metadata, thumbnail, chapters, subtitles and sponsored-segment removal.
+- yt-dlp updates itself, without reinstalling the app.
 
 ## Installation
 
-Les fichiers se trouvent dans la page **Releases** du dépôt.
+Get the files from the **Releases** page of this repository.
 
-**Windows 10/11** : lance `ytdownloader-windows-x64-setup.exe`. L'exécutable n'est pas signé, donc
-SmartScreen affiche un avertissement : *Informations complémentaires > Exécuter quand même*.
+**Windows 10/11**: run `ytdownloader-windows-x64-setup.exe`. The file is not signed, so SmartScreen
+shows a warning: choose *More info > Run anyway*.
 
-**Linux x64** (glibc 2.39 ou plus : Ubuntu 24.04, Debian 13, Fedora 40…) :
+**Linux x64** (glibc 2.39 or later: Ubuntu 24.04, Debian 13, Fedora 40…):
 
 ```bash
 tar xzf ytdownloader-linux-x64.tar.gz && ./install.sh
 ```
 
-**Depuis les sources** (Python 3.11 ou plus, y compris Linux ARM64) :
+**From source** (Python 3.11 or later, Linux ARM64 included):
 
 ```bash
 pip install . && ytdownloader
 ```
 
-Au premier lancement, l'application télécharge yt-dlp, ffmpeg et deno : environ 150 Mo, puis
-500 Mo sur le disque. Un ffmpeg déjà installé sur le système est réutilisé.
+On first launch, the app downloads yt-dlp, ffmpeg and deno: about 150 MB, then 500 MB on disk. An
+ffmpeg already installed on the system is reused.
 
-## Choisir un format
+**Updating the app**: close it, then run the new installer over the old version. Settings and tools
+are kept. The app itself does not update automatically; only yt-dlp does.
 
-YouTube ne diffuse que de l'audio compressé, en AAC ou en Opus. Convertir en FLAC, en WAV ou en
-MP3 320 kbit/s produit un fichier plus lourd sans restaurer le moindre détail.
+## Choosing a format
 
-| Besoin | Choix |
+YouTube only serves compressed audio, as AAC or Opus. Converting it to FLAC, WAV or 320 kbps MP3
+makes a larger file without restoring any detail.
+
+| Goal | Choice |
 | --- | --- |
-| Lire une vidéo partout | MP4, 1080p ou moins |
-| Garder la meilleure image | MKV, meilleure qualité |
-| Écouter partout | MP3 |
-| Garder le meilleur son | Original |
+| Play a video anywhere | MP4, 1080p or lower |
+| Keep the best picture | MKV, best available |
+| Listen anywhere | MP3 |
+| Keep the best sound | Original |
 
-## Problèmes courants
+If a video does not exist in the chosen resolution, the closest lower one is used.
+
+## Troubleshooting
 
 | Message | Solution |
 | --- | --- |
-| YouTube limite ta connexion | Attendre, ou choisir un navigateur dans *Réglages > Cookies* |
-| YouTube a refusé le flux | *Réglages > Mettre à jour les outils*, puis la version quotidienne |
-| Cookies illisibles (Windows) | Utiliser Firefox : Chrome et Edge chiffrent leurs cookies |
+| YouTube is limiting your connection | Wait, or pick a browser in *Settings > Browser cookies* |
+| YouTube refused the stream | *Settings > Update tools*, then try the daily builds |
+| Cookies could not be read (Windows) | Use Firefox: Chrome and Edge encrypt their cookies |
 
-Limites : les contenus sous DRM (films loués ou achetés) ne peuvent pas être téléchargés, et une
-vidéo privée ou payante exige un compte qui y a accès.
+DRM-protected content (rented or purchased films) cannot be downloaded, a live stream can only be
+downloaded once it has ended, and private or paid videos require an account with access to them.
 
-## Développement
+## Development
 
 ```bash
 pip install -e .[dev]
-pytest -n auto        # tests rapides, hors ligne
-pytest -m network     # chaîne complète avec les vrais outils
+pytest -n auto        # fast tests, offline
+pytest -m network     # end-to-end chain with the real tools
 ruff check . && ruff format .
 ```
 
-| Dossier | Rôle |
+| Folder | Role |
 | --- | --- |
-| `src/ytdownloader/core` | Logique sans Qt : options, progression, erreurs, outils, réglages |
-| `src/ytdownloader/ui` | Interface Qt, processus et file de téléchargements |
-| `packaging` | PyInstaller, installateur Windows, script d'installation Linux |
+| `src/ytdownloader/core` | Qt-free logic: queries, options, progress, errors, tools, settings |
+| `src/ytdownloader/ui` | Qt interface, processes and download queue |
+| `packaging` | PyInstaller, Windows installer, Linux install script |
 
-Chaque téléchargement s'exécute dans son propre processus yt-dlp : l'interface reste fluide, une
-annulation arrête aussi ffmpeg, et une panne n'affecte pas les autres téléchargements. Les outils
-viennent de leurs releases GitHub officielles et sont contrôlés par SHA-256.
+Each download runs in its own yt-dlp process: the interface stays responsive, cancelling also stops
+ffmpeg, and one failure does not affect the others. The tools come from their official GitHub
+releases and are checked with SHA-256.
 
-Publier une version : modifier `__version__` dans `src/ytdownloader/__init__.py`, puis pousser un
-tag `vX.Y.Z` ou créer la release sur GitHub. GitHub Actions y ajoute les exécutables.
+To publish a version, change `__version__` in `src/ytdownloader/__init__.py`, then push a `vX.Y.Z`
+tag or create the release on GitHub. GitHub Actions adds the executables to it.
 
-## Usage responsable
+## Responsible use
 
-Les conditions d'utilisation de YouTube interdisent le téléchargement hors des fonctions prévues
-par le service. Télécharge uniquement tes propres contenus, des contenus sous licence libre, ou
-ceux pour lesquels tu disposes d'une autorisation ou d'une exception légale.
+YouTube's terms of service forbid downloading outside the features it provides. Only download your
+own content, freely licensed content, or content you have permission or a legal exception to copy.

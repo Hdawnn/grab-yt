@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ytdownloader"
-description = "Application de bureau pour télécharger des vidéos et de la musique (Windows, Linux)"
+description = "Desktop app to download videos and music (Windows, Linux)"
 readme = "README.md"
 requires-python = ">=3.11"
 dynamic = ["version"]
@@ -29,9 +29,8 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PTH"]
-ignore = ["RUF001", "RUF002", "RUF003"] # typographie française
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["network: télécharge les vrais outils depuis GitHub (désactivé par défaut)"]
+markers = ["network: downloads the real tools from GitHub (off by default)"]
 addopts = "-m 'not network'"

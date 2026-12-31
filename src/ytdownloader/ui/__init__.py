@@ -1,1 +1,1 @@
-"""Interface graphique Qt."""
+"""Qt user interface."""

@@ -1,4 +1,4 @@
-# Construction : pyinstaller packaging/ytdownloader.spec
+# Build with: pyinstaller packaging/ytdownloader.spec
 from pathlib import Path
 
 root = Path(SPECPATH).parent

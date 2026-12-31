@@ -1,4 +1,4 @@
-"""Lecture de la sortie de yt-dlp, rendue analysable par des gabarits dédiés."""
+"""Reads yt-dlp's output, made machine-readable by dedicated templates."""
 
 from __future__ import annotations
 
@@ -22,46 +22,47 @@ OUTPUT_ARGS = (
     f"postprocess:{_STEP}[%(progress.status)j,%(progress.postprocessor)j]",
     "--print",
     f"before_dl:{_PLAN}[%(format_id)j,"
-    "%(requested_formats.:.{format_id,filesize,filesize_approx,tbr})j]",
+    "%(requested_formats.:.{format_id,filesize,filesize_approx,tbr})j,%(title)j]",
     "--print",
     f"after_move:{_FILE}[%(filepath)j]",
 )
 
 _STEP_LABELS = {
-    "Merger": "Fusion vidéo + audio",
-    "ExtractAudio": "Conversion audio",
-    "VideoRemuxer": "Changement de conteneur",
-    "Metadata": "Métadonnées",
-    "EmbedThumbnail": "Miniature",
-    "ThumbnailsConvertor": "Miniature",
-    "EmbedSubtitle": "Sous-titres",
-    "ModifyChapters": "Retrait des sponsors",
-    "MoveFiles": "Finalisation",
+    "Merger": "Merging video and audio",
+    "ExtractAudio": "Converting audio",
+    "VideoRemuxer": "Changing container",
+    "Metadata": "Adding metadata",
+    "EmbedThumbnail": "Adding thumbnail",
+    "ThumbnailsConvertor": "Adding thumbnail",
+    "EmbedSubtitle": "Adding subtitles",
+    "ModifyChapters": "Removing sponsors",
+    "MoveFiles": "Finishing",
 }
 
 
 def _load(payload: str) -> list:
-    # yt-dlp écrit NA pour les champs absents, ce qui n'est pas du JSON.
+    # yt-dlp writes NA for missing fields, which is not JSON.
     value = json.loads(re.sub(r"(?<=[\[,])NA(?=[,\]])", "null", payload))
     if not isinstance(value, list):
-        raise ValueError("liste attendue")
+        raise ValueError("list expected")
     return value
 
 
 @dataclass
 class ProgressTracker:
-    """Agrège les pistes d'un téléchargement en un avancement unique et croissant."""
+    """Merges the tracks of a download into a single, ever-growing progress value."""
 
     fraction: float = 0.0
     speed: float | None = None
     eta: float | None = None
     step: str = ""
     filepath: str = ""
+    title: str = ""
     error: str = ""
     _weights: dict[str, float] = field(default_factory=dict)
 
     def feed(self, line: str) -> bool:
-        """Consomme une ligne ; renvoie False si c'est une ligne de journal ordinaire."""
+        """Consume a line; return False when it is an ordinary log line."""
         for prefix, handler in (
             (_PROGRESS, self._on_progress),
             (_STEP, self._on_step),
@@ -76,9 +77,12 @@ class ProgressTracker:
                 return True
         if line.startswith("ERROR:"):
             self.error = line.removeprefix("ERROR:").strip()
+        elif "does not pass filter (!is_live)" in line:
+            self.error = "live stream in progress"
         return False
 
-    def _on_plan(self, format_id: str | None, tracks: list[dict] | None) -> None:
+    def _on_plan(self, format_id: str | None, tracks: list[dict] | None, title: str = "") -> None:
+        self.title = title or ""
         if not tracks:
             self._weights = {str(format_id): 1.0}
             return
@@ -91,7 +95,7 @@ class ProgressTracker:
         }
 
     def _on_progress(self, format_id, downloaded, total, estimate, speed, eta) -> None:
-        if format_id not in self._weights:  # sous-titres, miniatures
+        if format_id not in self._weights:  # subtitles, thumbnails
             return
         self.speed, self.eta, self.step = speed, eta, ""
         size = total or estimate
@@ -107,7 +111,7 @@ class ProgressTracker:
 
     def _on_step(self, status: str, name: str) -> None:
         if status == "started":
-            self.step = _STEP_LABELS.get(name, "Traitement")
+            self.step = _STEP_LABELS.get(name, "Processing")
             self.speed = self.eta = None
 
     def _on_file(self, path: str) -> None:

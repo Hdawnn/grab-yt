@@ -1,7 +1,7 @@
-"""Chaîne complète avec les vrais outils : `pytest -m network`.
+"""End-to-end chain with the real tools: `pytest -m network`.
 
-Un flux DASH local reproduit la structure de YouTube (pistes vidéo et audio séparées), sans
-dépendre de YouTube lui-même.
+A local DASH stream has the same structure as YouTube (separate video and audio tracks) without
+depending on YouTube itself.
 """
 
 import functools
@@ -16,6 +16,7 @@ from ytdownloader.core.engine import Engine
 from ytdownloader.core.media import Media
 from ytdownloader.core.options import DownloadOptions, Kind, NetworkOptions
 from ytdownloader.ui.downloads import Job, State
+from ytdownloader.ui.process import Lookup
 
 pytestmark = pytest.mark.network
 SUFFIX = ".exe" if sys.platform == "win32" else ""
@@ -76,7 +77,7 @@ V, A = Kind.VIDEO, Kind.AUDIO
 )
 def test_real_download(qtbot, paths, base_url, tmp_path, source, options, extension, streams):
     destination = tmp_path / "été & co"
-    for _ in range(2):  # le second passage retrouve le fichier existant
+    for _ in range(2):  # the second pass finds the existing file
         job = Job(Media(f"{base_url}/{source}/clip.mpd", "clip"), options, destination)
         with qtbot.waitSignal(job.finished, timeout=60000):
             job.start(paths.base_command(), NetworkOptions())
@@ -91,8 +92,22 @@ def test_real_download(qtbot, paths, base_url, tmp_path, source, options, extens
 
 
 def test_real_failure_is_reported(qtbot, paths, base_url, tmp_path):
-    job = Job(Media(f"{base_url}/absent", "x"), DownloadOptions(), tmp_path)
+    job = Job(Media(f"{base_url}/missing", "x"), DownloadOptions(), tmp_path)
     with qtbot.waitSignal(job.finished, timeout=60000):
         job.start(paths.base_command(), NetworkOptions())
     assert job.state is State.FAILED
-    assert "introuvable" in job.message
+    assert "not found" in job.message
+
+
+def test_real_lookup_is_reused(qtbot, paths, base_url, tmp_path):
+    url = f"{base_url}/h264/clip.mpd"
+    command = [*paths.base_command(), "--dump-single-json", "--flat-playlist", "--", url]
+    lookup = Lookup(url, command, None)
+    options = DownloadOptions(V, "mp4", 360)
+    job = Job(Media(url, url), options, tmp_path / "out", lookup=lookup)
+    with qtbot.waitSignal(job.finished, timeout=60000):
+        job.start(paths.base_command(), NetworkOptions())
+    assert job.state is State.DONE, job.log
+    assert job.title == "clip"
+    assert "Downloading webpage" not in job.log
+    assert [p.name for p in (tmp_path / "out").iterdir()] == ["clip (360p) [clip].mp4"]

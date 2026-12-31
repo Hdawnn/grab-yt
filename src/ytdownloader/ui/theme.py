@@ -1,4 +1,4 @@
-"""Apparence : palette claire ou sombre, selon le système."""
+"""Appearance: light or dark palette, following the system."""
 
 from __future__ import annotations
 
@@ -36,7 +36,6 @@ QLabel#title { font-size: 15px; font-weight: 600; }
 QLabel#heading { font-size: 14px; font-weight: 600; }
 QLabel#muted { color: $muted; }
 QLabel#error { color: $danger; }
-QLabel#thumb { background: $window; border-radius: 6px; }
 QLineEdit#url { padding: 8px 10px; font-size: 14px; border: 1px solid $border;
   border-radius: 8px; background: $surface; }
 QLineEdit#url:focus { border: 2px solid $accent; padding: 7px 9px; }

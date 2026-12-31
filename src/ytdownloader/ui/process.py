@@ -1,4 +1,4 @@
-"""Exécution de yt-dlp dans des processus séparés, sans bloquer l'interface."""
+"""Runs yt-dlp in separate processes so the interface never blocks."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from collections import deque
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
 
 from ..core.engine import child_environment
-from ..core.media import parse
+from ..core.media import Collection, Media, parse_result
 
 
 def make_process(parent: QObject) -> QProcess:
@@ -23,7 +23,7 @@ def make_process(parent: QObject) -> QProcess:
         environment.insert(key, value)
     process.setProcessEnvironment(environment)
     if sys.platform != "win32":
-        # Groupe dédié : l'arrêt atteint aussi ffmpeg, lancé par yt-dlp.
+        # Dedicated group: stopping yt-dlp also stops the ffmpeg it launched.
         process.setUnixProcessParameters(QProcess.UnixProcessFlag.CreateNewSession)
     return process
 
@@ -45,54 +45,60 @@ def kill_tree(process: QProcess) -> None:
     process.kill()
 
 
-class Analysis(QObject):
-    """Récupère les métadonnées d'une vidéo, d'une playlist ou d'une recherche."""
+class Lookup(QObject):
+    """Fetches metadata; its raw answer lets a download skip that step."""
 
-    succeeded = Signal(object)  # Media | Collection
-    failed = Signal(str)
+    finished = Signal()  # never emitted after cancel()
 
-    def __init__(self, command: list[str], parent: QObject) -> None:
+    def __init__(self, url: str, command: list[str], parent: QObject) -> None:
         super().__init__(parent)
-        self._cancelled = False
+        self.url = url
+        self.running = True
+        self.raw = b""
+        self.result: Media | Collection | None = None
+        self.error = ""
         self._process = make_process(self)
         self._process.finished.connect(self._on_finished)
         self._process.errorOccurred.connect(self._on_error)
         self._process.start(command[0], command[1:])
 
     def cancel(self) -> None:
-        self._cancelled = True
+        self.running = False
         kill_tree(self._process)
-
-    def wait(self) -> None:
         self._process.waitForFinished(3000)
 
     def _on_error(self, error: QProcess.ProcessError) -> None:
-        if error == QProcess.ProcessError.FailedToStart and not self._cancelled:
-            self.failed.emit(self._process.errorString())
+        if error == QProcess.ProcessError.FailedToStart and self.running:
+            self._finish(error=self._process.errorString())
 
     def _on_finished(self) -> None:
-        if self._cancelled:
+        if not self.running:
             return
-        output = bytes(self._process.readAllStandardOutput()).decode("utf-8", "replace")
+        self.raw = bytes(self._process.readAllStandardOutput())
         errors = bytes(self._process.readAllStandardError()).decode("utf-8", "replace")
         try:
-            data = json.loads(output)
-            if not isinstance(data, dict):
-                raise ValueError("réponse vide")
+            data = json.loads(self.raw)
         except ValueError:
+            data = None
+        if not isinstance(data, dict):
             lines = [x for x in errors.splitlines() if x.startswith("ERROR:")]
-            self.failed.emit((lines or errors.splitlines() or ["Aucune réponse"])[-1])
+            self._finish(error=(lines or errors.splitlines() or ["No answer"])[-1])
             return
         try:
-            result = parse(data)
+            self.result = parse_result(data)
         except ValueError as error:
-            self.failed.emit(str(error))
-            return
-        self.succeeded.emit(result)
+            self._finish(error=str(error))
+        else:
+            self._finish()
+
+    def _finish(self, error: str = "") -> None:
+        self.running = False
+        self.error = error.removeprefix("ERROR:").strip()
+        self.finished.emit()
 
 
 class LineReader:
-    """Découpe un flux d'octets en lignes complètes."""
+    """Splits a byte stream into complete lines."""
 
     def __init__(self) -> None:
         self._buffer = b""

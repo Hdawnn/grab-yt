@@ -1,8 +1,8 @@
-"""Installation et mise à jour des outils externes : yt-dlp, ffmpeg et deno.
+"""Installs and updates the external tools: yt-dlp, ffmpeg and deno.
 
-YouTube change souvent : yt-dlp doit pouvoir évoluer sans republier l'application. Chaque outil
-est donc téléchargé depuis ses releases GitHub officielles, contrôlé par SHA-256, puis installé
-dans un dossier versionné. Un téléchargement en cours garde ainsi l'ancienne version.
+YouTube changes often, so yt-dlp must be able to evolve without a new release of this app. Each
+tool is downloaded from its official GitHub releases, checked with SHA-256, then installed in a
+versioned folder, so a download in progress keeps using the previous version.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ import certifi
 UPDATE_INTERVAL = 24 * 3600
 _USER_AGENT = "Mozilla/5.0 (compatible; desktop-app)"
 
-# (nom de l'outil, octets reçus, octets attendus)
+# (tool name, bytes received, bytes expected)
 ProgressCallback = Callable[[str, int, int], None]
 
 
@@ -43,7 +43,7 @@ class Tool:
     base_url: str
     archive: str
     checksums: str
-    executables: tuple[str, ...]  # la première est l'exécutable principal
+    executables: tuple[str, ...]  # the first one is the main executable
     only_executables: bool = False
 
 
@@ -54,7 +54,7 @@ class EnginePaths:
     deno: Path
 
     def base_command(self) -> list[str]:
-        """Options communes : configuration isolée de celle de l'utilisateur."""
+        """Shared options, isolated from the user's own yt-dlp configuration."""
         return [
             str(self.ytdlp),
             "--ignore-config",
@@ -69,10 +69,10 @@ def tools_for(system: str, machine: str, nightly: bool = False) -> dict[str, Too
     arm = machine.lower() in ("aarch64", "arm64")
     windows = system == "Windows"
     if system not in ("Windows", "Linux"):
-        raise EngineError(f"Système non pris en charge : {system}")
+        raise EngineError(f"Unsupported system: {system}")
     if not arm and machine.lower() not in ("x86_64", "amd64"):
-        raise EngineError(f"Processeur non pris en charge : {machine}")
-    if windows:  # Windows sur ARM exécute les binaires x64
+        raise EngineError(f"Unsupported processor: {machine}")
+    if windows:  # Windows on ARM runs x64 binaries
         ytdlp, ytdlp_exe, ffmpeg, deno = "yt-dlp_win", "yt-dlp.exe", "win64-gpl.zip", "x86_64-pc"
     elif arm:
         ytdlp = ytdlp_exe = "yt-dlp_linux_aarch64"
@@ -115,11 +115,11 @@ def parse_checksum(text: str, filename: str) -> str:
         parts = line.split()
         if len(parts) == 2 and parts[1].lstrip("*") == filename:
             return parts[0].lower()
-    # Deno publie sous Windows la sortie de Get-FileHash, propre à un seul fichier.
+    # For Windows, Deno publishes the output of Get-FileHash, about a single file.
     digests = re.findall(r"\b[0-9a-fA-F]{64}\b", text)
     if len(digests) == 1:
         return digests[0].lower()
-    raise EngineError(f"Empreinte SHA-256 introuvable pour {filename}")
+    raise EngineError(f"No SHA-256 checksum found for {filename}")
 
 
 class Engine:
@@ -128,7 +128,7 @@ class Engine:
         self.tools = tools or tools_for(platform.system(), platform.machine(), nightly)
         self._manifest_path = root / "manifest.json"
 
-    # --- État -------------------------------------------------------------------------------
+    # --- State ---------------------------------------------------------------------------------
 
     def _manifest(self) -> dict[str, dict]:
         try:
@@ -159,21 +159,21 @@ class Engine:
         ytdlp, ffmpeg, deno = (self._executable(n) for n in ("yt-dlp", "ffmpeg", "deno"))
         ffmpeg_dir = ffmpeg.parent if ffmpeg else self._system_ffmpeg()
         if not (ytdlp and ffmpeg_dir and deno):
-            raise EngineError("Les outils ne sont pas installés.")
+            raise EngineError("The tools are not installed.")
         return EnginePaths(ytdlp, ffmpeg_dir, deno)
 
     def update_due(self) -> bool:
         checked = (self._manifest().get("yt-dlp") or {}).get("checked", 0)
         return not 0 <= time.time() - checked < UPDATE_INTERVAL
 
-    # --- Installation -----------------------------------------------------------------------
+    # --- Installation --------------------------------------------------------------------------
 
     def install(self, names: list[str], progress: ProgressCallback) -> list[str]:
-        """Installe ou met à jour ; renvoie les outils dont la version a changé."""
+        """Install or update; return the tools whose version changed."""
         return [name for name in names if self._install(self.tools[name], progress)]
 
     def installed(self) -> list[str]:
-        """Outils gérés par l'application (un ffmpeg système est laissé au système)."""
+        """Tools managed by the app (a system ffmpeg is left to the system)."""
         return [name for name in self.tools if self._executable(name)]
 
     def _install(self, tool: Tool, progress: ProgressCallback) -> bool:
@@ -206,14 +206,14 @@ class Engine:
         temporary.replace(self._manifest_path)
 
     def remove_stale(self) -> None:
-        """Supprime les anciennes versions ; à n'appeler qu'au démarrage."""
+        """Delete old versions; only call this at startup."""
         used = {Path(e["executable"]).parts[0] for e in self._manifest().values()}
         for name in self.tools:
             for folder in self.root.glob(f"{name}-*"):
                 if folder.is_dir() and folder.name not in used:
                     shutil.rmtree(folder, ignore_errors=True)
 
-    # --- Réseau -----------------------------------------------------------------------------
+    # --- Network -------------------------------------------------------------------------------
 
     @staticmethod
     def _open(url: str):
@@ -224,7 +224,7 @@ class Engine:
             with self._open(url) as response:
                 return response.read(1 << 20)
         except OSError as error:
-            raise EngineError(f"Téléchargement impossible : {error}") from error
+            raise EngineError(f"Download failed: {error}") from error
 
     def _download(
         self, url: str, target: Path, digest: str, name: str, progress: ProgressCallback
@@ -240,9 +240,9 @@ class Engine:
                     received += len(chunk)
                     progress(name, received, total)
         except OSError as error:
-            raise EngineError(f"Téléchargement de {name} impossible : {error}") from error
+            raise EngineError(f"Could not download {name}: {error}") from error
         if sha.hexdigest() != digest:
-            raise EngineError(f"{name} : empreinte SHA-256 incorrecte, fichier rejeté. Réessaie.")
+            raise EngineError(f"{name}: wrong SHA-256 checksum, file rejected. Try again.")
 
 
 def _extract(archive: Path, target: Path, tool: Tool) -> None:
@@ -259,7 +259,7 @@ def _extract(archive: Path, target: Path, tool: Tool) -> None:
                 members = [m for m in bundle.getmembers() if wanted(m.name)]
                 bundle.extractall(target, members, filter="data")
     except (OSError, zipfile.BadZipFile, tarfile.TarError) as error:
-        raise EngineError(f"Archive de {tool.name} illisible : {error}") from error
+        raise EngineError(f"Unreadable {tool.name} archive: {error}") from error
 
 
 def _locate(folder: Path, tool: Tool) -> Path:
@@ -267,7 +267,7 @@ def _locate(folder: Path, tool: Tool) -> Path:
     for executable in tool.executables:
         match = next((p for p in folder.rglob(executable) if p.is_file()), None)
         if match is None:
-            raise EngineError(f"{executable} est absent de l'archive de {tool.name}")
+            raise EngineError(f"{executable} is missing from the {tool.name} archive")
         match.chmod(0o755)
         found.append(match.relative_to(folder))
     return found[0]
@@ -275,9 +275,9 @@ def _locate(folder: Path, tool: Tool) -> Path:
 
 def open_url(url: str, timeout: float = 30):
     if not url.startswith(("https://", "http://")):
-        raise EngineError(f"Adresse refusée : {url}")
-    # certifi complète les certificats du système, introuvables dans l'application empaquetée
-    # sur certaines distributions Linux.
+        raise EngineError(f"Address refused: {url}")
+    # certifi completes the system certificates, which the packaged app cannot find on some
+    # Linux distributions.
     context = ssl.create_default_context()
     context.load_verify_locations(certifi.where())
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
@@ -285,7 +285,7 @@ def open_url(url: str, timeout: float = 30):
 
 
 def child_environment() -> dict[str, str]:
-    """Environnement des processus enfants, sans les bibliothèques embarquées par PyInstaller."""
+    """Environment for child processes, without the libraries bundled by PyInstaller."""
     env = dict(os.environ)
     if getattr(sys, "frozen", False):
         original = env.pop("LD_LIBRARY_PATH_ORIG", None)

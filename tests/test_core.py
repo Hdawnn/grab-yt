@@ -7,9 +7,8 @@ from ytdownloader.core.media import (
     Collection,
     format_duration,
     format_size,
-    is_video_inside_playlist,
-    normalize_query,
-    parse,
+    parse_query,
+    parse_result,
 )
 from ytdownloader.core.options import (
     AUDIO_FORMATS,
@@ -58,13 +57,17 @@ def test_thumbnail_is_skipped_where_unsupported(kind, container):
 
 
 def test_invalid_format_is_rejected():
-    with pytest.raises(ValueError, match="invalide"):
+    with pytest.raises(ValueError, match="Invalid"):
         DownloadOptions(Kind.AUDIO, "mp4")
 
 
-def test_url_cannot_be_read_as_an_option(tmp_path):
-    command = download_command("--exec=x", DownloadOptions(), NetworkOptions(), tmp_path, tmp_path)
-    assert command[-2:] == ["--", "--exec=x"]
+def test_download_source(tmp_path):
+    common = ("--exec=x", DownloadOptions(), NetworkOptions(), tmp_path, tmp_path)
+    assert download_command(*common)[-2:] == ["--", "--exec=x"]  # never read as an option
+    info = tmp_path / "info.json"
+    reused = download_command(*common, info_file=info)
+    assert reused[-2:] == ["--load-info-json", str(info)]
+    assert "--exec=x" not in reused
 
 
 def test_cookie_file_wins_over_browser():
@@ -94,46 +97,61 @@ def test_safe_folder_name(raw, expected):
     assert safe_folder_name(raw) == expected
 
 
-# --- Requêtes et métadonnées --------------------------------------------------------------------
+# --- Queries and metadata -----------------------------------------------------------------------
+
+VIDEO = "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
 
 
 @pytest.mark.parametrize(
-    ("text", "expected"),
+    "text",
     [
-        (" https://youtu.be/abc ", "https://youtu.be/abc"),
-        ("youtube.com/watch?v=abc", "https://youtube.com/watch?v=abc"),
-        ("https://www.youtube.com/@chaine", "https://www.youtube.com/@chaine/videos"),
-        ("https://www.youtube.com/@chaine/shorts", "https://www.youtube.com/@chaine/shorts"),
-        ("lofi hip hop", "ytsearch15:lofi hip hop"),
-        ("--exec rm", "ytsearch15:--exec rm"),
+        " https://youtu.be/aqz-KE-bpKQ?si=tracking ",
+        "youtube.com/watch?v=aqz-KE-bpKQ&t=10s",
+        "https://m.youtube.com/watch?app=desktop&v=aqz-KE-bpKQ",
+        "https://music.youtube.com/watch?v=aqz-KE-bpKQ",
+        "https://www.youtube.com/shorts/aqz-KE-bpKQ",
+        "https://www.youtube.com/live/aqz-KE-bpKQ?feature=share",
     ],
 )
-def test_normalize_query(text, expected):
-    assert normalize_query(text) == expected
+def test_single_videos_need_no_lookup(text):
+    query = parse_query(text)
+    assert (query.url, query.is_video, query.playlist_url) == (VIDEO, True, "")
+
+
+def test_video_inside_playlist_keeps_both():
+    query = parse_query(f"{VIDEO}&list=PL123")
+    assert (query.url, query.is_video) == (VIDEO, True)
+    assert query.playlist_url == f"{VIDEO}&list=PL123"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "is_channel"),
+    [
+        ("https://www.youtube.com/@name", "https://www.youtube.com/@name/videos", True),
+        ("https://www.youtube.com/@name/shorts/", "https://www.youtube.com/@name/shorts", True),
+        ("https://www.youtube.com/channel/UC1", "https://www.youtube.com/channel/UC1/videos", True),
+        (
+            "https://www.youtube.com/@name/playlists",
+            "https://www.youtube.com/@name/playlists",
+            False,
+        ),
+        ("https://youtube.com/playlist?list=PL1", "https://youtube.com/playlist?list=PL1", False),
+        ("https://www.youtube.com/watch?v=short", "https://www.youtube.com/watch?v=short", False),
+        ("https://vimeo.com/1", "https://vimeo.com/1", False),
+        ("https://evil.test/watch?v=aqz-KE-bpKQ", "https://evil.test/watch?v=aqz-KE-bpKQ", False),
+        ("lofi hip hop", "ytsearch15:lofi hip hop", False),
+        ("--exec rm", "ytsearch15:--exec rm", False),
+    ],
+)
+def test_other_queries(text, expected, is_channel):
+    query = parse_query(text)
+    assert (query.url, query.is_channel, query.is_video) == (expected, is_channel, False)
 
 
 @pytest.mark.parametrize("text", ["", "file:///etc/passwd", "ftp://x/y"])
-def test_normalize_query_rejects(text):
+def test_parse_query_rejects(text):
     with pytest.raises(ValueError):
-        normalize_query(text)
-
-
-def test_video_inside_playlist():
-    assert is_video_inside_playlist("https://www.youtube.com/watch?v=a&list=b")
-    assert is_video_inside_playlist("https://youtu.be/a?list=b")
-    assert not is_video_inside_playlist("https://www.youtube.com/playlist?list=b")
-
-
-def test_qualities_use_usual_tiers():
-    formats = [
-        {"width": 1920, "height": 800, "vcodec": "vp9"},  # cinéma
-        {"width": 1280, "height": 534, "vcodec": "vp9"},
-        {"width": 160, "height": 90, "vcodec": "none", "ext": "mhtml"},
-        {"height": None, "vcodec": "none"},
-    ]
-    assert parse({"title": "x", "formats": formats}).qualities == (("1080p", 800), ("720p", 534))
-    vertical = [{"width": 1080, "height": 1920, "vcodec": "avc1"}]
-    assert parse({"title": "x", "formats": vertical}).qualities == (("1080p", 1080),)
+        parse_query(text)
 
 
 def test_collection_skips_unusable_entries():
@@ -142,23 +160,23 @@ def test_collection_skips_unusable_entries():
         "entries": [
             None,
             {"title": "[Private video]", "url": "u"},
-            {"title": "Onglet", "url": "u", "ie_key": "YoutubeTab"},
-            {"title": "Bon", "url": "https://y/1", "duration": 61},
+            {"title": "Tab", "url": "u", "ie_key": "YoutubeTab"},
+            {"title": "Good", "url": "https://y/1", "duration": 61},
         ],
     }
-    result = parse(data)
+    result = parse_result(data)
     assert isinstance(result, Collection)
-    assert [m.title for m in result.entries] == ["Bon"]
-    with pytest.raises(ValueError, match="Aucune"):
-        parse({"entries": []})
+    assert [m.title for m in result.entries] == ["Good"]
+    with pytest.raises(ValueError, match="No videos"):
+        parse_result({"entries": []})
 
 
 def test_human_formats():
     assert [format_duration(s) for s in (None, 61, 3661.5)] == ["", "1:01", "1:01:01"]
-    assert [format_size(s) for s in (10, 2048, 5 * 1024**3)] == ["10 o", "2.0 Ko", "5.0 Go"]
+    assert [format_size(s) for s in (10, 2048, 5 * 1024**3)] == ["10 B", "2.0 KB", "5.0 GB"]
 
 
-# --- Progression --------------------------------------------------------------------------------
+# --- Progress -----------------------------------------------------------------------------------
 
 
 def test_progress_is_weighted_and_monotonic():
@@ -167,9 +185,9 @@ def test_progress_is_weighted_and_monotonic():
     seen = []
     for line in (
         '@@P ["1",50,100,NA,10,5]',
-        '@@P ["1",10,NA,100,NA,NA]',  # l'estimation de yt-dlp peut reculer
+        '@@P ["1",10,NA,100,NA,NA]',  # yt-dlp's estimate can go backwards
         '@@P ["1",100,100,NA,10,0]',
-        "@@P [NA,100,100,NA,10,0]",  # sous-titres
+        "@@P [NA,100,100,NA,10,0]",  # subtitles
         '@@P ["2",50,100,NA,10,5]',
     ):
         assert tracker.feed(line)
@@ -179,42 +197,49 @@ def test_progress_is_weighted_and_monotonic():
 
 def test_single_track_steps_and_file():
     tracker = ProgressTracker()
-    tracker.feed('@@I ["18",NA]')
+    tracker.feed('@@I ["18",NA,"A title"]')
+    assert tracker.title == "A title"
     tracker.feed('@@P ["18",1,4,NA,NA,NA]')
     assert tracker.fraction == 0.25
     tracker.feed('@@S ["started","ExtractAudio"]')
-    assert tracker.step == "Conversion audio"
+    assert tracker.step == "Converting audio"
     tracker.feed('@@F ["C:\\\\été\\\\a.mp3"]')
     assert (tracker.filepath, tracker.fraction) == ("C:\\été\\a.mp3", 1.0)
 
 
 def test_malformed_lines_are_plain_log():
     tracker = ProgressTracker()
-    assert not tracker.feed("@@P cassé")
+    assert not tracker.feed("@@P broken")
     assert not tracker.feed("@@P [1]")
-    assert not tracker.feed("ERROR: boum")
-    assert tracker.error == "boum"
+    assert not tracker.feed("ERROR: boom")
+    assert tracker.error == "boom"
+
+
+def test_live_streams_are_refused():
+    tracker = ProgressTracker()
+    tracker.feed("[download] Some show does not pass filter (!is_live), skipping ..")
+    assert "Live stream" in explain(tracker.error)
 
 
 def test_explain():
-    assert "Cookies" in explain("[youtube] x: Sign in to confirm you’re not a bot")
-    assert "privée" in explain("[youtube] x: Private video. Sign in if you've been granted")
-    assert explain("[generic] Truc inconnu") == "Truc inconnu"
-    assert explain("").startswith("Échec")
+    assert "cookies" in explain("[youtube] x: Sign in to confirm you are not a bot")
+    assert "Private" in explain("[youtube] x: Private video. Sign in if you've been granted")
+    assert explain("[generic] Odd thing") == "Odd thing"
+    assert explain("").startswith("Unexpected")
 
 
-# --- Réglages -----------------------------------------------------------------------------------
+# --- Settings -----------------------------------------------------------------------------------
 
 
 def test_settings_round_trip(tmp_path):
-    path = tmp_path / "sous" / "settings.json"
+    path = tmp_path / "sub" / "settings.json"
     Settings(destination="/x", parallel_downloads=5).save(path)
     assert Settings.load(path) == Settings(destination="/x", parallel_downloads=5)
 
 
 def test_settings_survive_bad_content(tmp_path):
     path = tmp_path / "settings.json"
-    path.write_text("{cassé")
+    path.write_text("{broken")
     assert Settings.load(path) == Settings()
-    path.write_text(json.dumps({"parallel_downloads": 99, "rate_limit_kib": "a", "inconnu": 1}))
+    path.write_text(json.dumps({"parallel_downloads": 99, "rate_limit_kib": "a", "unknown": 1}))
     assert Settings.load(path) == Settings(parallel_downloads=8)

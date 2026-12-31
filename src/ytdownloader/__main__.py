@@ -1,11 +1,11 @@
-"""Point d'entrée de l'application."""
+"""Application entry point."""
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QLibraryInfo, QLocale, QStandardPaths, QTranslator
+from PySide6.QtCore import QStandardPaths
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
@@ -25,10 +25,6 @@ def main() -> int:
     app.setApplicationVersion(__version__)
     app.setDesktopFileName("ytdownloader")
     app.setWindowIcon(QIcon(str(assets / "icon.png")))
-    translator = QTranslator(app)
-    folder = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
-    if translator.load(QLocale(QLocale.Language.French), "qtbase", "_", folder):
-        app.installTranslator(translator)
     apply_theme(app)
 
     location = QStandardPaths.StandardLocation
@@ -37,7 +33,7 @@ def main() -> int:
     data = Path(QStandardPaths.writableLocation(location.AppLocalDataLocation))
     settings = Settings.load(settings_path)
     engine = Engine(data / "tools", settings.nightly_engine)
-    if "--self-test" in sys.argv:  # contrôle de l'exécutable empaqueté en CI
+    if "--self-test" in sys.argv:  # checks the packaged executable in CI
         return _self_test(engine)
     engine.remove_stale()
     window = MainWindow(settings, settings_path, engine)
@@ -46,7 +42,7 @@ def main() -> int:
 
 
 def _self_test(engine: Engine) -> int:
-    """Installe les outils puis vérifie que chacun démarre depuis l'application."""
+    """Install the tools, then check that each one starts from the app."""
     import subprocess
 
     from ytdownloader.core.engine import child_environment

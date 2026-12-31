@@ -10,11 +10,11 @@ from ytdownloader.core.engine import Engine, EngineError, Tool, parse_checksum, 
 A, B = "a" * 64, "b" * 64
 
 
-def make_zip(content: bytes, name="outil") -> bytes:
+def make_zip(content: bytes, name="tool") -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as bundle:
-        bundle.writestr(f"dossier/{name}", content)
-        bundle.writestr("dossier/inutile", b"x")
+        bundle.writestr(f"folder/{name}", content)
+        bundle.writestr("folder/unused", b"x")
     return buffer.getvalue()
 
 
@@ -26,7 +26,7 @@ class Response(io.BytesIO):
 def site(monkeypatch):
     files = {}
 
-    def publish(content, digest=None, name="outil"):
+    def publish(content, digest=None, name="tool"):
         archive = make_zip(content, name)
         files["https://t/a.zip"] = archive
         digest = digest or hashlib.sha256(archive).hexdigest()
@@ -38,12 +38,12 @@ def site(monkeypatch):
 
 @pytest.fixture
 def engine(tmp_path):
-    tool = Tool("outil", "https://t", "a.zip", "sums", ("outil",), only_executables=True)
-    return Engine(tmp_path / "tools", tools={"outil": tool})
+    tool = Tool("tool", "https://t", "a.zip", "sums", ("tool",), only_executables=True)
+    return Engine(tmp_path / "tools", tools={"tool": tool})
 
 
 def install(engine):
-    return engine.install(["outil"], lambda *_: None)
+    return engine.install(["tool"], lambda *_: None)
 
 
 def test_parse_checksum():
@@ -69,33 +69,33 @@ def test_unsupported_platform():
 
 def test_install_then_update_then_cleanup(site, engine):
     site(b"v1")
-    assert engine.missing() == ["outil"]
-    assert install(engine) == ["outil"]
+    assert engine.missing() == ["tool"]
+    assert install(engine) == ["tool"]
     assert install(engine) == []
     assert engine.missing() == []
-    old = engine._executable("outil")
+    old = engine._executable("tool")
     assert old.read_bytes() == b"v1"
-    assert not (old.parent / "inutile").exists()
+    assert not (old.parent / "unused").exists()
 
     site(b"v2")
-    assert install(engine) == ["outil"]
-    assert old.exists()  # un téléchargement en cours peut encore l'utiliser
+    assert install(engine) == ["tool"]
+    assert old.exists()  # a download in progress may still use it
     engine.remove_stale()
     assert not old.exists()
-    assert engine._executable("outil").read_bytes() == b"v2"
+    assert engine._executable("tool").read_bytes() == b"v2"
 
 
 def test_corrupted_download_keeps_current_version(site, engine):
     site(b"v1")
     install(engine)
     site(b"v2", digest=A)
-    with pytest.raises(EngineError, match="empreinte"):
+    with pytest.raises(EngineError, match="checksum"):
         install(engine)
-    assert engine._executable("outil").read_bytes() == b"v1"
+    assert engine._executable("tool").read_bytes() == b"v1"
     assert not list(engine.root.glob("tmp-*"))
 
 
 def test_archive_without_executable(site, engine):
-    site(b"v1", name="autre")
-    with pytest.raises(EngineError, match="absent"):
+    site(b"v1", name="other")
+    with pytest.raises(EngineError, match="missing"):
         install(engine)
