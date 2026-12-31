@@ -2,12 +2,16 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+; The release checks also build an installer under the former name, to test the upgrade.
+#ifndef AppName
+  #define AppName "grab-yt"
+#endif
 
 [Setup]
 AppId={{6E0B9B52-3C1F-4B0E-9C55-5D6E2B3B7A41}
-AppName=grab-yt
+AppName={#AppName}
 AppVersion={#AppVersion}
-DefaultDirName={autopf}\grab-yt
+DefaultDirName={autopf}\{#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -35,11 +39,11 @@ Type: files; Name: "{autodesktop}\GRAB-ytb.lnk"
 Source: "..\dist\ytdownloader\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{autoprograms}\grab-yt"; Filename: "{app}\ytdownloader.exe"
-Name: "{autodesktop}\grab-yt"; Filename: "{app}\ytdownloader.exe"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\ytdownloader.exe"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\ytdownloader.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\ytdownloader.exe"; Description: "{cm:LaunchProgram,grab-yt}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ytdownloader.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\ytdownloader\tools"

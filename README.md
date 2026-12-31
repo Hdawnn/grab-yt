@@ -45,9 +45,6 @@ It works with YouTube, YouTube Music and the
 | Windows 10/11 | [Portable ZIP](../../releases/latest/download/grab-yt-windows-x64-portable.zip), nothing to install |
 | Linux x64 | [Archive](../../releases/latest/download/grab-yt-linux-x64.tar.gz) |
 
-> [!NOTE]
-> This repository is private. Sign in to GitHub first; otherwise the links show a 404 page.
-
 ### Windows
 
 1. Open the downloaded installer. No administrator rights are needed.

@@ -49,35 +49,35 @@ jobs:
           $version = python -c "import ytdownloader; print(ytdownloader.__version__)"
           & $iscc.FullName "/DAppVersion=$version" packaging\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "The installer could not be built" }
+          & $iscc.FullName /DAppVersion=1.2.0 /DAppName=GRAB-ytb "/O$PWD\previous" packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "The previous installer could not be built" }
 
-      - name: Install over 1.2.0, run, uninstall (Windows)
+      - name: Upgrade from the former name, run, uninstall (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = "Stop"
           function Invoke-Checked($file, $arguments) {
             $process = Start-Process $file $arguments -Wait -PassThru
             if ($process.ExitCode -ne 0) { throw "$file exited with $($process.ExitCode)" }
           }
-          $old = "ytdownloader-windows-x64-setup.exe"
           $setup = "grab-yt-windows-x64-setup.exe"
           $silent = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
           $app = "$env:LOCALAPPDATA\Programs\GRAB-ytb"  # an update stays where the app was
           $menu = [Environment]::GetFolderPath("Programs")
           $desktop = [Environment]::GetFolderPath("Desktop")
           $settings = "$env:LOCALAPPDATA\ytdownloader\settings.json"
-          gh release download v1.2.0 --pattern $old --dir previous
-          if ($LASTEXITCODE -ne 0) { throw "Could not download the previous version" }
-          Invoke-Checked "previous\$old" "$silent /TASKS=desktopicon"
+          Invoke-Checked "previous\$setup" "$silent /TASKS=desktopicon"
           foreach ($folder in $menu, $desktop) {
             if (-not (Test-Path "$folder\GRAB-ytb.lnk")) { throw "No old shortcut in $folder" }
           }
           New-Item -Force $settings -Value '{"parallel_downloads": 5}' | Out-Null
-          $before = (Get-FileHash "$app\ytdownloader.exe").Hash
+          Set-Content "$app\ytdownloader.exe" "old"
+          Set-Content "$app\_internal\old.txt" "old"
           Invoke-Checked "dist\$setup" $silent
-          if ((Get-FileHash "$app\ytdownloader.exe").Hash -eq $before) { throw "Not upgraded" }
+          $built = (Get-FileHash dist\ytdownloader\ytdownloader.exe).Hash
+          if ((Get-FileHash "$app\ytdownloader.exe").Hash -ne $built) { throw "Not upgraded" }
+          if (Test-Path "$app\_internal\old.txt") { throw "Old files left" }
           foreach ($folder in $menu, $desktop) {
             if (Test-Path "$folder\GRAB-ytb.lnk") { throw "Old shortcut left in $folder" }
             if (-not (Test-Path "$folder\grab-yt.lnk")) { throw "No new shortcut in $folder" }
@@ -99,7 +99,7 @@ jobs:
           if ((Get-Content $settings -Raw) -notmatch '"parallel_downloads": 5') {
             throw "The settings were lost"
           }
-          Write-Output "Upgrade from 1.2.0, self-test and uninstall succeeded"
+          Write-Output "Upgrade, self-test and uninstall succeeded"
 
       - uses: actions/upload-artifact@v6
         with:
