@@ -6,6 +6,8 @@ build-backend = "hatchling.build"
 name = "ytdownloader"
 description = "Fast, clean desktop app to download videos and music (Windows, Linux)"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dynamic = ["version"]
 dependencies = ["PySide6-Essentials>=6.8,<7", "certifi"]

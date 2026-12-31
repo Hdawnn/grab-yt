@@ -130,3 +130,7 @@ YouTube's terms of service forbid downloading outside the features it provides. 
 own content, freely licensed content, or content you have permission or a legal exception to copy.
 
 grab-yt is an independent project, not affiliated with YouTube or Google.
+
+## License
+
+[MIT](LICENSE). yt-dlp, ffmpeg, Deno and Qt keep their own licenses.
