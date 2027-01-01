@@ -21,6 +21,7 @@ from ytdownloader.ui.downloads import Job, State
 from ytdownloader.ui.main_window import MainWindow
 from ytdownloader.ui.notifier import Notifier
 from ytdownloader.ui.settings_dialog import SettingsDialog
+from ytdownloader.ui.theme import load_fonts
 
 
 class FakePaths:
@@ -826,8 +827,17 @@ def test_nothing_is_looked_up_from_source_or_without_news(qtbot, window, release
     assert window.update_button.isHidden()
 
 
+@pytest.fixture
+def real_font(qapp):
+    """Widths only make sense with the letters of the app."""
+    font = qapp.font()
+    load_fonts(qapp)
+    yield
+    qapp.setFont(font)
+
+
 @pytest.mark.parametrize("width", [820, 940, 1400])
-def test_options_are_never_cut(window, width):
+def test_options_are_never_cut(real_font, window, width):
     window.show()
     window.resize(width, 700)
     QApplication.processEvents()

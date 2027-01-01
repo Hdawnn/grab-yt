@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtCore import QDir, QEvent, QStandardPaths, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QDesktopServices,
     QDragEnterEvent,
@@ -182,7 +182,7 @@ class MainWindow(QMainWindow):
 
         self.preview = PreviewPanel(self.thumbnails, self)
         self.options = OptionsPanel(self.settings)
-        self.destination = ElidedLabel(self.settings.destination, "muted")
+        self.destination = ElidedLabel(_shown(self.settings.destination), "muted")
         change = text_button("Change…")
         change.clicked.connect(self._choose_destination)
         folder = QHBoxLayout()
@@ -686,7 +686,7 @@ class MainWindow(QMainWindow):
         path = QFileDialog.getExistingDirectory(self, "Save to", self.settings.destination)
         if path:
             self.settings.destination = str(Path(path))
-            self.destination.set_text(self.settings.destination)
+            self.destination.set_text(_shown(self.settings.destination))
             self._save_settings()
 
     def _open_settings(self) -> None:
@@ -748,6 +748,10 @@ class MainWindow(QMainWindow):
         self.notifier.dismiss()
         self._save_settings()
         event.accept()
+
+
+def _shown(folder: str) -> str:
+    return QDir.toNativeSeparators(folder)
 
 
 def _default_destination() -> str:
