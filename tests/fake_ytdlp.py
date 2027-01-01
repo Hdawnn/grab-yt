@@ -8,7 +8,7 @@ from pathlib import Path
 from youtube_formats import INFO
 
 args = sys.argv[1:]
-url = sys.stdin.readline().strip() if "--batch-file" in args else args[-1]
+url = sys.stdin.read().strip() if "--batch-file" in args else args[-1]
 if "--dump-single-json" in args:
     if "lookupslow" in url:
         time.sleep(0.8)

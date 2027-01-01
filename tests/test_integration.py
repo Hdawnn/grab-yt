@@ -23,7 +23,7 @@ from ytdownloader.core.formats import audio_size, read_tracks, resolutions, vide
 from ytdownloader.core.media import Media
 from ytdownloader.core.options import DownloadOptions, Kind, NetworkOptions, format_args
 from ytdownloader.ui.downloads import Job, State
-from ytdownloader.ui.process import Lookup
+from ytdownloader.ui.process import Lookup, waiting_command
 
 pytestmark = pytest.mark.network
 SUFFIX = ".exe" if sys.platform == "win32" else ""
@@ -263,3 +263,15 @@ def test_predicted_audio_matches_the_real_choice(paths, tmp_path):
         command += ["--simulate", "--print", "%(format_id)s", "--load-info-json", str(info)]
         answer = subprocess.run(command, check=True, capture_output=True, text=True).stdout
         assert audio_size(tracks, container, None, INFO["duration"]) == sizes[answer.strip()]
+
+
+def test_real_engine_waits_for_a_link(qtbot, paths, base_url):
+    """Two at once, as in the app, where the next one starts while the first is at work."""
+    command = waiting_command(paths.base_command(), NetworkOptions())
+    first, second = Lookup("", command, None), Lookup("", command, None)
+    qtbot.wait(3000)
+    for lookup in (first, second):
+        assert lookup.running, lookup.error
+        with qtbot.waitSignal(lookup.finished, timeout=20000):
+            lookup.open(f"{base_url}/h264/clip.mpd")
+        assert isinstance(lookup.result, Media), lookup.error
