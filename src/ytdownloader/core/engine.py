@@ -8,6 +8,7 @@ versioned folder, so a download in progress keeps using the previous version.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
 import platform
 import re
@@ -246,7 +247,7 @@ def read_url(url: str) -> bytes:
     try:
         with open_url(url) as response:
             return response.read(1 << 20)
-    except OSError as error:
+    except (OSError, http.client.HTTPException) as error:
         raise EngineError(f"Download failed: {error}") from error
 
 
@@ -262,7 +263,7 @@ def download(url: str, target: Path, digest: str, name: str, progress: ProgressC
                 sha.update(chunk)
                 received += len(chunk)
                 progress(name, received, total)
-    except OSError as error:
+    except (OSError, http.client.HTTPException) as error:
         raise EngineError(f"Could not download {name}: {error}") from error
     if sha.hexdigest() != digest:
         raise EngineError(f"{name}: wrong SHA-256 checksum, file rejected. Try again.")

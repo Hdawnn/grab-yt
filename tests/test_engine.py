@@ -1,4 +1,5 @@
 import hashlib
+import http.client
 import io
 import zipfile
 
@@ -99,3 +100,14 @@ def test_archive_without_executable(site, engine):
     site(b"v1", name="other")
     with pytest.raises(EngineError, match="missing"):
         install(engine)
+
+
+def test_garbled_answer_is_an_ordinary_failure(monkeypatch, engine, tmp_path):
+    def garbled(url):
+        raise http.client.BadStatusLine("?")
+
+    monkeypatch.setattr(engine_module, "open_url", garbled)
+    with pytest.raises(EngineError):
+        install(engine)
+    with pytest.raises(EngineError):
+        engine_module.download("https://t/a", tmp_path / "a", A, "it", lambda *_: None)
