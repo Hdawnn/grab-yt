@@ -380,3 +380,22 @@ def test_history_only_trusts_existing_files(tmp_path):
     assert reloaded.find((key[0], DownloadOptions(quality=720), tmp_path)) is None
     file.unlink()
     assert reloaded.find(key) is None
+
+
+def test_thumbnails_come_from_the_link_or_the_metadata():
+    video = parse_result({"title": "A", "webpage_url": "https://youtu.be/aqz-KE-bpKQ"})
+    assert video.preview == "https://i.ytimg.com/vi/aqz-KE-bpKQ/mqdefault.jpg"
+    sizes = [{"url": f"https://x.test/{w}", "width": w} for w in (1920, 120, 720)]
+    other = {"title": "B", "webpage_url": "https://x.test/v", "thumbnail": "https://x.test/any"}
+    assert parse_result({**other, "thumbnails": sizes}).preview == "https://x.test/720"
+    assert parse_result({**other, "thumbnails": sizes[1:2]}).preview == "https://x.test/any"
+    assert parse_result({**other, "thumbnail": None}).preview == ""
+
+
+def test_queue_saved_by_an_older_version_is_kept(tmp_path):
+    entry = record(tmp_path).to_dict()
+    for key in ("author", "duration", "thumbnail"):
+        del entry[key]
+    path = tmp_path / "queue.json"
+    path.write_text(json.dumps([entry, {**entry, "duration": "long"}]))
+    assert load_queue(path) == [record(tmp_path)]

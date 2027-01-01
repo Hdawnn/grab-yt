@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QStandardPaths
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QImageReader
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 import ytdownloader
@@ -56,6 +56,9 @@ def _self_test(engine: Engine) -> int:
 
     if not QApplication.windowIcon().availableSizes():
         raise RuntimeError("the icon could not be read")
+    formats = {bytes(name.data()) for name in QImageReader.supportedImageFormats()}
+    if not {b"jpg", b"webp"} <= formats:
+        raise RuntimeError("thumbnails could not be read")
     engine.install(engine.missing(), lambda *_: None)
     paths = engine.paths()
     suffix = ".exe" if sys.platform == "win32" else ""

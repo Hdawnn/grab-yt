@@ -28,6 +28,15 @@ class Media:
     title: str
     author: str = ""
     duration: float | None = None
+    thumbnail: str = ""  # large picture, known once the video was looked up
+
+    @property
+    def preview(self) -> str:
+        """Small picture; for YouTube the link alone is enough to find it."""
+        video_id = _youtube_video_id(self.url)
+        if video_id:
+            return f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
+        return self.thumbnail
 
 
 @dataclass(frozen=True)
@@ -112,7 +121,18 @@ def _media(data: dict) -> Media:
         title=data.get("title") or data.get("id") or "Untitled",
         author=data.get("channel") or data.get("uploader") or "",
         duration=data.get("duration"),
+        thumbnail=_thumbnail(data),
     )
+
+
+def _thumbnail(data: dict) -> str:
+    """Prefer the smallest picture that stays sharp in the preview."""
+    sized = [t for t in data.get("thumbnails") or () if t.get("url") and t.get("width")]
+    large = [t for t in sized if t["width"] >= 640]
+    if large:
+        return min(large, key=lambda t: t["width"])["url"]
+    largest = max(sized, key=lambda t: t["width"], default={})
+    return data.get("thumbnail") or largest.get("url") or ""
 
 
 def format_duration(seconds: float | None) -> str:

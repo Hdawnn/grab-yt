@@ -3,14 +3,16 @@ import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QBuffer, Qt
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ytdownloader.core.engine import Engine
-from ytdownloader.core.media import Media
+from ytdownloader.core.media import Collection, Media
 from ytdownloader.core.options import DownloadOptions, Kind
 from ytdownloader.core.settings import Settings
 from ytdownloader.core.store import load_queue
+from ytdownloader.ui import thumbnails
 from ytdownloader.ui.background import EngineInstaller
 from ytdownloader.ui.downloads import Job, State
 from ytdownloader.ui.main_window import MainWindow
@@ -34,8 +36,27 @@ class FakeEngine(Engine):
         return FakePaths()
 
 
+def picture(color="red", width=320, height=180):
+    image = QImage(width, height, QImage.Format.Format_RGB32)
+    image.fill(QColor(color))
+    return image
+
+
 @pytest.fixture
-def window(qtbot, tmp_path, monkeypatch):
+def fetched(monkeypatch):
+    """The thumbnails that were requested, without touching the network."""
+    urls = []
+
+    def fetch(url):
+        urls.append(url)
+        return QImage() if "missing" in url else picture()
+
+    monkeypatch.setattr(thumbnails, "fetch", fetch)
+    return urls
+
+
+@pytest.fixture
+def window(qtbot, tmp_path, monkeypatch, fetched):
     # pytest-qt closes the window, so the confirmation has to answer itself.
     yes = QMessageBox.StandardButton.Yes
     monkeypatch.setattr(QMessageBox, "question", lambda *_: yes)
@@ -92,9 +113,11 @@ def watch(video_id):
 def test_pasted_video_is_looked_up_then_downloaded(qtbot, window):
     window._receive(watch("prefetched0"))
     assert window._prefetch.running  # started before any click
-    qtbot.waitUntil(lambda: window.notice.text().startswith("Ready"), timeout=5000)
-    assert window.notice.text() == "Ready: Clip <b>é</b>  ·  1:01"
-    assert window.notice.textFormat() == Qt.TextFormat.PlainText
+    assert window.preview.title.full_text() == "Loading the details…"
+    qtbot.waitUntil(lambda: "Clip" in window.preview.title.full_text(), timeout=5000)
+    assert window.preview.title.full_text() == "Clip <b>é</b>"
+    assert window.preview.title.textFormat() == Qt.TextFormat.PlainText
+    assert window.preview.picture._badge == "1:01"
     window.download_button.click()
     assert window.url.text() == ""
     wait_done(qtbot, window)
@@ -442,3 +465,88 @@ def test_settings_dialog(qtbot, window):
     assert "1000K" in window._network().args()
     assert window.options.options().detailed_name
     assert not window.settings.notify
+
+
+def shown(widget):
+    """The colour in the upper part of a widget, away from badges and logos."""
+    return widget.grab().toImage().pixelColor(widget.width() // 2, 6).name()
+
+
+def test_preview_shows_the_picture_before_the_details(qtbot, window, fetched):
+    assert shown(window.preview.picture) != "#ff0000"
+    window._receive(watch("lookupslow0"))
+    qtbot.waitUntil(lambda: shown(window.preview.picture) == "#ff0000", timeout=3000)
+    assert window._prefetch.running  # the link alone was enough
+    assert fetched == ["https://i.ytimg.com/vi/lookupslow0/mqdefault.jpg"]
+    window.url.clear()
+    qtbot.waitUntil(lambda: shown(window.preview.picture) != "#ff0000", timeout=3000)
+
+
+def test_preview_survives_a_failed_lookup(qtbot, window):
+    window._receive(watch("failfailfai"))
+    qtbot.waitUntil(lambda: "not available" in window.preview.title.full_text(), timeout=5000)
+    assert window.notice.text() == ""
+
+
+def test_finished_download_opens_from_its_picture(qtbot, window, monkeypatch):
+    opened = []
+    monkeypatch.setattr("ytdownloader.ui.widgets.open_path", opened.append)
+    window.queue.add(job(window, "slow"), job(window, "ok"))
+    slow, done = (window._rows[j] for j in window.queue.jobs)
+    qtbot.waitUntil(lambda: done.job.state is State.DONE, timeout=8000)
+    for row in (slow, done):
+        qtbot.mouseClick(row.picture, Qt.MouseButton.LeftButton)
+    assert [path.name for path in opened] == ["ok.mp4"]
+    window.queue.cancel_all()
+
+
+def test_only_visible_thumbnails_are_fetched(qtbot, window, fetched):
+    entries = tuple(
+        Media(f"https://x.test/{i}", f"Video {i}", thumbnail=f"https://x.test/{i}.jpg")
+        for i in range(500)
+    )
+    window.collection.show_collection(Collection("Long", entries))
+    window.collection.show()
+    qtbot.waitUntil(lambda: len(fetched) > 1, timeout=3000)
+    qtbot.wait(200)
+    assert len(fetched) < 20
+    window.collection.list.scrollToBottom()
+    qtbot.waitUntil(lambda: "https://x.test/499.jpg" in fetched, timeout=3000)
+
+
+def test_missing_thumbnail_falls_back_and_is_not_requested_again(qtbot, window, fetched):
+    loader = window.thumbnails
+    assert loader.get("https://x.test/missing.jpg", "https://x.test/small.jpg") is None
+    qtbot.waitUntil(lambda: not loader._pending, timeout=3000)
+    assert loader.get("https://x.test/missing.jpg", "https://x.test/small.jpg") is not None
+    assert fetched.count("https://x.test/missing.jpg") == 1
+
+
+def test_large_thumbnails_are_reduced_and_bad_data_is_ignored():
+    buffer = QBuffer()
+    buffer.open(QBuffer.OpenModeFlag.WriteOnly)
+    picture(width=1920, height=1080).save(buffer, "JPG")
+    assert thumbnails.decode(bytes(buffer.data())).width() == 640
+    assert thumbnails.decode(b"<html>not a picture</html>").isNull()
+
+
+def test_details_are_back_after_a_restart(qtbot, window, reopen):
+    media = Media(watch("slowslowslo"), "Title", "Channel", 75.0)
+    window.queue.add(Job(media, DownloadOptions(), Path(window.settings.destination)))
+    row = reopen()._rows.popitem()[1]
+    assert row.job.media == media
+    assert row.source.full_text().startswith("Channel  ·  ")
+    assert row.picture._badge == "1:15"
+
+
+def test_small_window_shows_the_list_instead_of_the_queue(qtbot, window):
+    window.resize(820, 560)
+    window._receive("https://www.youtube.com/playlist?list=abc")
+    window.submit()
+    qtbot.waitUntil(window.collection.isVisible, timeout=5000)
+    assert not window.queue_section.isVisible()
+    window.resize(820, 760)
+    assert window.queue_section.isVisible()
+    window.resize(820, 560)
+    window._close_collection()
+    assert window.queue_section.isVisible()

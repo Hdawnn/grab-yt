@@ -13,8 +13,9 @@ source = Path(__file__).with_name("icon.svg")
 assets = Path(__file__).parent.parent / "src" / "ytdownloader" / "assets"
 
 
-CHECK = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 13 13"><path fill="none"
-stroke="{}" stroke-width="2" d="M2.5 6.5l3 3 5-6"/></svg>"""
+MARK = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 13 13"><path fill="none"
+stroke="{}" stroke-width="{}" d="{}"/></svg>"""
+MARKS = {"check": (2, "M2.5 6.5l3 3 5-6"), "arrow": (1.6, "M2 4.5l4.5 4.5 4.5-4.5")}
 
 
 def draw(size: int, svg: bytes) -> Image.Image:
@@ -38,5 +39,7 @@ largest.save(
     append_images=others,
     bitmap_format="bmp",
 )
-for name, color in (("check-light", "#ffffff"), ("check-dark", "#0a0a0b")):
-    draw(52, CHECK.format(color).encode()).save(assets / f"{name}.png", optimize=True)
+for name, shape in MARKS.items():
+    for shade, color in (("light", "#ffffff"), ("dark", "#0a0a0b")):
+        mark = draw(52, MARK.format(color, *shape).encode())
+        mark.save(assets / f"{name}-{shade}.png", optimize=True)

@@ -73,7 +73,7 @@ class Job(QObject):
     @classmethod
     def from_record(cls, record: JobRecord) -> Job:
         job = cls(
-            Media(record.url, record.title),
+            Media(record.url, record.title, record.author, record.duration, record.thumbnail),
             record.options,
             record.destination,
             index=record.index,
@@ -99,6 +99,9 @@ class Job(QObject):
             index=self.index,
             total=self.total,
             unchecked=self._unchecked,
+            author=self.media.author,
+            duration=self.media.duration,
+            thumbnail=self.media.thumbnail,
         )
 
     @property
@@ -177,7 +180,7 @@ class Job(QObject):
         lookup.deleteLater()
         if not isinstance(lookup.result, Media):
             return None
-        self.media = replace(self.media, title=lookup.result.title)
+        self.media = replace(lookup.result, url=self.media.url)
         self._unchecked = False
         path = self._work_dir / "info.json"
         try:

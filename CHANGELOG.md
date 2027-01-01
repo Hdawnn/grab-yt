@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0
+
+- New design built around pictures: the video appears as soon as its link is pasted.
+- Thumbnail, channel and duration in the queue, playlists, channels and search results.
+- A finished video opens by clicking its picture.
+- Redrawn menus and scroll bars, and more room for the queue.
+
 ## 1.3.0
 
 - New name, grab-yt, and new logo.

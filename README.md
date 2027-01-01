@@ -17,8 +17,10 @@ A fast, clean desktop app for Windows and Linux.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
-  <img src="docs/screenshot-light.png" width="760" alt="The grab-yt window with two downloads in progress and two completed">
+  <img src="docs/screenshot-light.png" width="760" alt="The grab-yt window with a video ready to download and four others in the queue">
 </picture>
+
+<sub>Pictures: Blender Open Movies, CC BY</sub>
 
 </div>
 
@@ -26,6 +28,7 @@ A fast, clean desktop app for Windows and Linux.
 
 | Feature | What you get |
 | --- | --- |
+| **Visual** | The thumbnail, channel and duration of each video, from the link to the finished file |
 | **Direct download** | No analysis step. Details are fetched while you choose a format. |
 | **Video** | MP4, MKV or WebM, up to 8K when the source offers it |
 | **Music** | MP3, M4A, Opus, FLAC, WAV or the original track |

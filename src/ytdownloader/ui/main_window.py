@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QStandardPaths, Qt, QTimer
@@ -10,6 +11,7 @@ from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QKeySequ
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLineEdit,
     QMainWindow,
@@ -29,7 +31,6 @@ from ..core.media import (
     Collection,
     Media,
     Query,
-    format_duration,
     parse_queries,
 )
 from ..core.options import DownloadOptions, NetworkOptions, safe_folder_name
@@ -40,15 +41,19 @@ from .downloads import DownloadQueue, Job, State
 from .notifier import Notifier, summary
 from .process import Lookup, lookup_command
 from .settings_dialog import SettingsDialog
-from .widgets import CollectionView, ElidedLabel, JobRow, OptionsPanel, label
+from .thumbnails import ThumbnailLoader
+from .widgets import CollectionView, ElidedLabel, JobRow, OptionsPanel, PreviewPanel, label
+
+_ROOM_FOR_BOTH = 700  # height needed to show a list above the queue
 
 
 class MainWindow(QMainWindow):
     def __init__(self, settings: Settings, settings_path: Path, engine: Engine) -> None:
         super().__init__()
         self.setWindowTitle(APP_NAME)
-        self.resize(860, 720)
-        self.setMinimumSize(700, 520)
+        self.setMinimumSize(820, 560)
+        screen = self.screen().availableSize()
+        self.resize(min(940, screen.width()), min(800, screen.height() - 40))
         self.setAcceptDrops(True)
         self.settings, self._settings_path, self.engine = settings, settings_path, engine
         if not settings.destination:
@@ -58,6 +63,7 @@ class MainWindow(QMainWindow):
         self._listing_query = Query("")
         self._collection: Collection | None = None
         self._rows: dict[Job, JobRow] = {}
+        self.thumbnails = ThumbnailLoader(self)
 
         self.queue = DownloadQueue(
             command=lambda: self.engine.paths().base_command(),
@@ -124,6 +130,7 @@ class MainWindow(QMainWindow):
         notice_row.addWidget(self.notice_bar, 1)
         notice_row.addWidget(self.notice_button)
 
+        self.preview = PreviewPanel(self.thumbnails)
         self.options = OptionsPanel(self.settings)
         self.destination = ElidedLabel(self.settings.destination, "muted")
         change = QPushButton("Change…")
@@ -132,8 +139,20 @@ class MainWindow(QMainWindow):
         folder.addWidget(label("Save to"))
         folder.addWidget(self.destination, 1)
         folder.addWidget(change)
+        choices = QVBoxLayout()
+        choices.setSpacing(9)
+        choices.addWidget(self.options)
+        choices.addStretch()
+        choices.addLayout(folder)
+        card = QFrame()
+        card.setObjectName("card")
+        columns = QHBoxLayout(card)
+        columns.setContentsMargins(14, 14, 14, 12)
+        columns.setSpacing(18)
+        columns.addWidget(self.preview)
+        columns.addLayout(choices, 1)
 
-        self.collection = CollectionView()
+        self.collection = CollectionView(self.thumbnails)
         self.collection.download_requested.connect(self._download_selection)
         self.collection.load_all_requested.connect(self._load_whole_channel)
         self.collection.closed.connect(self._close_collection)
@@ -159,6 +178,11 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(self._rows_view)
+        self.queue_section = QWidget()
+        section = QVBoxLayout(self.queue_section)
+        section.setContentsMargins(0, 0, 0, 0)
+        section.addLayout(queue_header)
+        section.addWidget(scroll, 1)
 
         central = QWidget()
         layout = QVBoxLayout(central)
@@ -166,11 +190,9 @@ class MainWindow(QMainWindow):
         layout.setSpacing(12)
         layout.addLayout(top)
         layout.addLayout(notice_row)
-        layout.addWidget(self.options)
-        layout.addLayout(folder)
-        layout.addWidget(self.collection, 3)
-        layout.addLayout(queue_header)
-        layout.addWidget(scroll, 2)
+        layout.addWidget(card)
+        layout.addWidget(self.collection, 5)
+        layout.addWidget(self.queue_section, 2)
         self.setCentralWidget(central)
         QShortcut(QKeySequence("Ctrl+L"), self, self.url.setFocus)
         self._set_notice("")
@@ -248,6 +270,9 @@ class MainWindow(QMainWindow):
             self._drop_prefetch()
             self._set_notice(f"{len(queries)} links ready to download.")
             self._notice_about_input = True
+            self.preview.show_link(
+                Media(queries[0].url, f"{len(queries)} links"), "Press Download to add them all"
+            )
             return
         query = queries[0]
         if self._prefetch and self._prefetch.url == query.url:
@@ -255,17 +280,18 @@ class MainWindow(QMainWindow):
         self._drop_prefetch()
         if self._notice_about_input:
             self._set_notice("")
+        self.preview.clear()
         if query.is_video and not self.engine.missing():
             self._prefetch = self._lookup(query, "--no-playlist")
             self._prefetch.finished.connect(self._on_prefetched)
+            self.preview.show_link(Media(query.url, "Loading the details…"), "Ready to download")
 
     def _on_prefetched(self) -> None:
-        # A failure stays silent: the download will try again and report it.
-        if self._prefetch and isinstance(self._prefetch.result, Media) and not self._listing:
-            media = self._prefetch.result
-            parts = (f"Ready: {media.title}", media.author, format_duration(media.duration))
-            self._set_notice("  ·  ".join(p for p in parts if p))
-            self._notice_about_input = True
+        if isinstance(self._prefetch.result, Media):
+            self.preview.show_media(self._prefetch.result)
+        else:  # the download will try again and report the reason
+            link = Media(self._prefetch.url, "Details not available")
+            self.preview.show_link(link, "The download will try again")
 
     def _drop_prefetch(self) -> None:
         if self._prefetch:
@@ -300,6 +326,7 @@ class MainWindow(QMainWindow):
             partial = self._listing_query.is_channel and count == CHANNEL_PREVIEW
             self.collection.show_collection(lookup.result, partial)
             self.collection.show()
+            self._share_height()
         elif isinstance(lookup.result, Media):  # another site, where only yt-dlp could tell
             if options := self._read_options():
                 self._download_video(lookup.url, options, lookup)
@@ -374,12 +401,14 @@ class MainWindow(QMainWindow):
     def _download_video(self, url: str, options: DownloadOptions, lookup: Lookup | None) -> None:
         if lookup:
             lookup.finished.disconnect()
-        title = lookup.result.title if lookup and isinstance(lookup.result, Media) else url
+        media = Media(url, url)
+        if lookup and isinstance(lookup.result, Media):
+            media = replace(lookup.result, url=url)
         folder = Path(self.settings.destination)
         self._save_settings()
         self.url.clear()
         self._set_notice("")
-        self._enqueue([Job(Media(url, title), options, folder, lookup=lookup)])
+        self._enqueue([Job(media, options, folder, lookup=lookup)])
 
     def _download_selection(self) -> None:
         collection, selected = self._collection, self.collection.selected()
@@ -407,7 +436,17 @@ class MainWindow(QMainWindow):
 
     def _close_collection(self) -> None:
         self.collection.hide()
+        self._share_height()
         self._collection = None
+
+    def _share_height(self) -> None:
+        """In a small window, the list being picked from takes the place of the queue."""
+        picking = not self.collection.isHidden()
+        self.queue_section.setVisible(not picking or self.height() >= _ROOM_FOR_BOTH)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._share_height()
 
     def _in_bulk(self, action: Callable[[], int | None]) -> int | None:
         """Hide the queue during the action: one layout pass instead of one per row."""
@@ -418,7 +457,7 @@ class MainWindow(QMainWindow):
             self._rows_view.show()
 
     def _add_row(self, job: Job) -> None:
-        row = JobRow(job)
+        row = JobRow(job, self.thumbnails)
         row.cancel_requested.connect(lambda j: j.cancel())
         row.retry_requested.connect(self.queue.retry)
         row.remove_requested.connect(self.queue.remove)

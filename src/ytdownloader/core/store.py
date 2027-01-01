@@ -31,6 +31,9 @@ class JobRecord:
     index: int | None = None
     total: int = 0
     unchecked: bool = False  # the link may turn out to be a list
+    author: str = ""
+    duration: float | None = None
+    thumbnail: str = ""
 
     def to_dict(self) -> dict:
         return {**asdict(self), "destination": str(self.destination)}
@@ -56,6 +59,8 @@ class JobRecord:
             raise ValueError("invalid URL")
         if record.state not in ("pending", "cancelled", "failed"):
             raise ValueError("invalid state")
+        if not isinstance(record.duration, int | float | None):
+            raise ValueError("invalid duration")
         return record
 
 

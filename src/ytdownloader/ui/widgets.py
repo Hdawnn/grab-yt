@@ -6,8 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -23,7 +23,10 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from ..core.engine import child_environment
@@ -39,6 +42,9 @@ from ..core.options import (
 )
 from ..core.settings import Settings
 from .downloads import ACTIVE, Job, State
+from .thumbnails import Thumbnail, ThumbnailLoader, draw_thumbnail
+
+_LIST_THUMBNAIL = QSize(112, 63)
 
 
 def label(text: str = "", name: str = "") -> QLabel:
@@ -78,6 +84,71 @@ class ElidedLabel(QLabel):
         self.setText(self.fontMetrics().elidedText(self._full, mode, max(self.width(), 40)))
 
 
+def join(*parts: str) -> str:
+    return "  ·  ".join(part for part in parts if part)
+
+
+class PreviewPanel(QWidget):
+    """Shows the video behind the link, before it is downloaded."""
+
+    def __init__(self, loader: ThumbnailLoader) -> None:
+        super().__init__()
+        self.picture = Thumbnail(loader, 272)
+        self.title = ElidedLabel(name="video")
+        self.author = ElidedLabel(name="muted")
+        self.setFixedWidth(self.picture.width())
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+        layout.addWidget(self.picture)
+        layout.addSpacing(5)
+        layout.addWidget(self.title)
+        layout.addWidget(self.author)
+        layout.addStretch()
+        self.clear()
+
+    def clear(self) -> None:
+        self._show("No video yet", "Paste a link to see it here")
+
+    def show_link(self, media: Media, details: str) -> None:
+        """Only the link is known: its picture can already be shown."""
+        self._show(media.title, details, media.preview)
+
+    def show_media(self, media: Media) -> None:
+        duration = format_duration(media.duration)
+        self._show(media.title, media.author, media.thumbnail, media.preview, badge=duration)
+
+    def _show(self, title: str, details: str, *pictures: str, badge: str = "") -> None:
+        self.title.set_text(title)
+        self.author.set_text(details)
+        self.picture.show_picture(*pictures, badge=badge)
+
+
+class _MediaDelegate(QStyledItemDelegate):
+    """Adds the thumbnail to the items that are on screen, and only to those."""
+
+    def __init__(self, loader: ThumbnailLoader, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._loader = loader
+
+    def initStyleOption(self, option, index) -> None:
+        super().initStyleOption(option, index)
+        _, media = index.data(Qt.ItemDataRole.UserRole)
+        ratio = option.widget.devicePixelRatioF()
+        canvas = QPixmap(_LIST_THUMBNAIL * ratio)
+        canvas.setDevicePixelRatio(ratio)
+        canvas.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(canvas)
+        area = QRectF(0, 0, _LIST_THUMBNAIL.width(), _LIST_THUMBNAIL.height())
+        picture = self._loader.get(media.preview)
+        draw_thumbnail(painter, area, picture, format_duration(media.duration), option.palette)
+        painter.end()
+        option.features |= QStyleOptionViewItem.ViewItemFeature.HasDecoration
+        option.decorationSize = _LIST_THUMBNAIL
+        option.icon = QIcon(canvas)
+        option.icon.addPixmap(canvas, QIcon.Mode.Selected)
+
+
 class CollectionView(QFrame):
     """Picks items from a playlist, a channel or search results."""
 
@@ -85,7 +156,7 @@ class CollectionView(QFrame):
     load_all_requested = Signal()
     closed = Signal()
 
-    def __init__(self) -> None:
+    def __init__(self, loader: ThumbnailLoader) -> None:
         super().__init__()
         self.setObjectName("card")
         self.title = ElidedLabel(name="title")
@@ -100,6 +171,11 @@ class CollectionView(QFrame):
         self.download.clicked.connect(self.download_requested)
         self.list = QListWidget()
         self.list.setUniformItemSizes(True)
+        self.list.setIconSize(_LIST_THUMBNAIL)
+        self.list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list.setItemDelegate(_MediaDelegate(loader, self.list))
+        loader.loaded.connect(self.list.viewport().update)
         self.list.itemChanged.connect(self._refresh)
         header = QHBoxLayout()
         header.addWidget(self.title, 1)
@@ -119,8 +195,7 @@ class CollectionView(QFrame):
         self.list.blockSignals(True)
         self.list.clear()
         for position, media in enumerate(collection.entries, 1):
-            parts = (f"{position}. {media.title}", media.author, format_duration(media.duration))
-            item = QListWidgetItem("  ·  ".join(p for p in parts if p))
+            item = QListWidgetItem(f"{position}. {media.title}\n{media.author}")
             item.setData(Qt.ItemDataRole.UserRole, (position, media))
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(state)
@@ -153,12 +228,11 @@ class CollectionView(QFrame):
         self.download.setEnabled(count > 0)
 
 
-class OptionsPanel(QFrame):
+class OptionsPanel(QWidget):
     """Chooses the type, format, quality and extras."""
 
     def __init__(self, settings: Settings) -> None:
         super().__init__()
-        self.setObjectName("card")
         self._settings = settings
         self._video = QPushButton("Video")
         self._audio = QPushButton("Music / audio")
@@ -199,6 +273,11 @@ class OptionsPanel(QFrame):
             clip.addWidget(widget)
         clip.addStretch()
         layout = QGridLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for row in (kinds, extras, clip):
+            row.setSpacing(10)
+        layout.setVerticalSpacing(9)
+        layout.setHorizontalSpacing(10)
         layout.setColumnStretch(1, 1)
         layout.setColumnStretch(3, 1)
         layout.addLayout(kinds, 0, 0, 1, 4)
@@ -326,11 +405,14 @@ class JobRow(QFrame):
     retry_requested = Signal(object)
     remove_requested = Signal(object)
 
-    def __init__(self, job: Job) -> None:
+    def __init__(self, job: Job, loader: ThumbnailLoader) -> None:
         super().__init__()
         self.setObjectName("card")
         self.job = job
+        self.picture = Thumbnail(loader, 128)
+        self.picture.clicked.connect(self._open_file)
         self.title = ElidedLabel(name="heading")
+        self.source = ElidedLabel(name="muted")
         self.status = ElidedLabel(name="muted")
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
@@ -343,10 +425,15 @@ class JobRow(QFrame):
         self.remove = self._button("Remove", lambda: self.remove_requested.emit(job))
         text = QVBoxLayout()
         text.setSpacing(4)
-        text.addWidget(self.title)
-        text.addWidget(self.status)
-        text.addWidget(self.bar)
+        text.addStretch()
+        for widget in (self.title, self.source, self.status, self.bar):
+            text.addWidget(widget)
+        text.addStretch()
         layout = QHBoxLayout(self)
+        layout.setContentsMargins(8, 8, 12, 8)
+        layout.setSpacing(8)
+        layout.addWidget(self.picture)
+        layout.addSpacing(4)
         layout.addLayout(text, 1)
         for button in self._buttons():
             layout.addWidget(button)
@@ -365,6 +452,9 @@ class JobRow(QFrame):
     def refresh(self) -> None:
         job, state = self.job, self.job.state
         self.title.set_text(job.title)
+        self.source.set_text(join(job.media.author, job.options.label))
+        self.picture.show_picture(job.media.preview, badge=format_duration(job.media.duration))
+        self.picture.set_playable(state is State.DONE)
         self.cancel.setVisible(state in ACTIVE)
         self.retry.setVisible(state in (State.FAILED, State.CANCELLED))
         self.retry.setText("Try again" if state is State.FAILED else "Resume")
@@ -378,7 +468,7 @@ class JobRow(QFrame):
         if self.status.objectName() != name:
             self.status.setObjectName(name)
             self.status.style().polish(self.status)
-        self.status.set_text(f"{job.options.label}  ·  {self._status_text()}")
+        self.status.set_text(self._status_text())
 
     def _status_text(self) -> str:
         job, tracker = self.job, self.job.tracker
@@ -399,7 +489,7 @@ class JobRow(QFrame):
             parts.append(f"{format_size(tracker.speed)}/s")
         if tracker.eta is not None:
             parts.append(f"{format_duration(tracker.eta)} left")
-        return "  ·  ".join(parts)
+        return join(*parts)
 
     def _show_details(self) -> None:
         box = QMessageBox(self.window())
