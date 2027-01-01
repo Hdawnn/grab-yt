@@ -2,7 +2,7 @@
 
 <img src="src/ytdownloader/assets/icon.png" width="112" alt="Grab logo">
 
-# Grab
+# Grab-YT
 
 **Download videos and music. Paste a link, press Download.**
 
