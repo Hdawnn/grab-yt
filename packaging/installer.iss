@@ -4,7 +4,7 @@
 #endif
 ; The release checks also build an installer under the former name, to test the upgrade.
 #ifndef AppName
-  #define AppName "grab-yt"
+  #define AppName "Grab"
 #endif
 
 [Setup]
@@ -31,7 +31,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
-; Shortcuts under the name used until 1.2.0
+; Shortcuts under the former names
+Type: files; Name: "{autoprograms}\grab-yt.lnk"
+Type: files; Name: "{autodesktop}\grab-yt.lnk"
 Type: files; Name: "{autoprograms}\GRAB-ytb.lnk"
 Type: files; Name: "{autodesktop}\GRAB-ytb.lnk"
 

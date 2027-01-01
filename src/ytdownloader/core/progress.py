@@ -23,12 +23,14 @@ OUTPUT_ARGS = (
     "--print",
     f"before_dl:{_PLAN}[%(format_id)j,"
     "%(requested_formats.:.{format_id,filesize,filesize_approx,tbr})j,%(title)j,"
-    "%(section_start)j,%(section_end)j]",
+    "%(section_start)j,%(section_end)j,%(filesize)j]",
     "--print",
     f"after_move:{_FILE}[%(filepath)j]",
 )
 
 _FFMPEG_TIME = re.compile(r"(?:frame|size)=.*\btime=(\d+):(\d\d):(\d\d(?:\.\d+)?)")
+
+_GAVE_UP = re.compile(r"\[download\] Got error: (.+?)\.? Giving up after")
 
 _STEP_LABELS = {
     "Merger": "Merging video and audio",
@@ -62,7 +64,9 @@ class ProgressTracker:
     filepath: str = ""
     title: str = ""
     error: str = ""
+    refusal: str = ""  # why a piece of the file could not be fetched, after all the tries
     _weights: dict[str, float] = field(default_factory=dict)
+    _sizes: dict[str, float] = field(default_factory=dict)  # only the exact ones
     _clip_length: float = 0.0
 
     @property
@@ -94,6 +98,8 @@ class ProgressTracker:
             self.error = line.removeprefix("ERROR:").strip()
             if self.clip_out_of_range:
                 self.error = "The clip starts after the end of the video."
+        elif match := _GAVE_UP.match(line):
+            self.refusal = match[1]
         elif "does not pass filter (!is_live)" in line:
             self.error = "live stream in progress"
         return False
@@ -105,10 +111,13 @@ class ProgressTracker:
         title: str | None = None,
         clip_start: float | None = None,
         clip_end: float | None = None,
+        size: float | None = None,
     ) -> None:
         self.title = title or ""
         if clip_start is not None and clip_end is not None:
             self._clip_length = clip_end - clip_start
+        exact = {str(t.get("format_id")): t.get("filesize") for t in tracks or ()}
+        self._sizes = {k: v for k, v in (exact or {str(format_id): size}).items() if v}
         if not tracks:
             self._weights = {str(format_id): 1.0}
             return
@@ -124,9 +133,12 @@ class ProgressTracker:
         if format_id not in self._weights:  # subtitles, thumbnails
             return
         self.speed, self.eta, self.step = speed, eta, ""
-        size = total or estimate
+        # While several pieces arrive together, yt-dlp's own estimate is far off.
+        size = total or self._sizes.get(format_id) or estimate
         if not size or downloaded is None:
             return
+        if speed and format_id in self._sizes:
+            self.eta = max(size - downloaded, 0) / speed
         done = 0.0
         for track, weight in self._weights.items():
             if track == format_id:

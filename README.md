@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="src/ytdownloader/assets/icon.png" width="112" alt="grab-yt logo">
+<img src="src/ytdownloader/assets/icon.png" width="112" alt="Grab logo">
 
-# grab-yt
+# Grab
 
 **Download videos and music. Paste a link, press Download.**
 
@@ -17,7 +17,7 @@ A fast, clean desktop app for Windows and Linux.
 
 <br>
 
-<img src="docs/screenshot.png" width="760" alt="The grab-yt window with a video ready to download and four others in the queue">
+<img src="docs/screenshot.png" width="760" alt="The Grab window with a video ready to download and four others in the queue">
 
 </div>
 
@@ -28,6 +28,7 @@ A fast, clean desktop app for Windows and Linux.
 | **Visual** | The thumbnail, channel and duration of each video, from the link to the finished file |
 | **Your color** | Dark by default, or any color you pick with the mouse |
 | **Direct download** | Copy a link, open the app: the video is there. No analysis step. |
+| **Fast** | Each YouTube file arrives in several pieces at once, at the same quality |
 | **Video** | MP4, MKV or WebM, up to 8K, with the size of the file before you download |
 | **Music** | MP3, M4A, Opus, FLAC, WAV or the original track |
 | **In bulk** | Playlists, channels, search results, or several links pasted at once |
@@ -51,7 +52,7 @@ It works with YouTube, YouTube Music and the
 
 1. Open the downloaded installer. No administrator rights are needed.
 2. If SmartScreen shows a warning, choose *More info > Run anyway*: the file is not signed.
-3. Start **grab-yt** from the Start menu.
+3. Start **Grab** from the Start menu.
 
 ### Linux
 
@@ -71,6 +72,7 @@ Linux is reused.
 When a new version exists, an **Update** button appears next to *Settings*. It downloads the version,
 installs it and opens the app again. Settings and unfinished downloads are kept.
 
+- **Before 1.7.0**, the app was called grab-yt. The update renames it, and the shortcuts with it.
 - **Before 1.5.0**, there is no such button: close the app and install the new version over the old
   one. Do not uninstall first.
 - **Portable ZIP**: the button opens the download page.
@@ -78,7 +80,7 @@ installs it and opens the app again. Settings and unfinished downloads are kept.
 
 ## Usage
 
-1. **Copy** a YouTube link and open grab-yt, paste any other link, or type words to search YouTube.
+1. **Copy** a YouTube link and open Grab, paste any other link, or type words to search YouTube.
 2. **Choose** video or music, a format and a quality.
 3. **Press Download.**
 
@@ -103,6 +105,7 @@ without restoring any detail.
 
 ### Good to know
 
+- A *Speed limit* in *Settings* also turns off downloading in several pieces.
 - When a resolution does not exist, the closest lower one is used. Sizes are estimates.
 - Only YouTube links are picked up from the clipboard, and nothing else in it is used. This can be
   turned off in *Settings*.
@@ -127,7 +130,7 @@ can watch them.
 YouTube's terms of service forbid downloading outside the features it provides. Only download your
 own content, freely licensed content, or content you have permission or a legal exception to copy.
 
-grab-yt is an independent project, not affiliated with YouTube or Google.
+Grab is an independent project, not affiliated with YouTube or Google.
 
 ## Contributing
 

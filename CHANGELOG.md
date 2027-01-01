@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0
+
+- The app is now called Grab. Updating replaces the shortcuts and keeps the settings.
+- YouTube files are downloaded in four pieces at once, at the same quality. If YouTube refuses, the
+  app goes on with a single connection.
+- The details of a video appear sooner: the download engine is started before the link is pasted.
+- A file with a missing piece is never delivered.
+- The speed limit is respected on every site.
+- More exact progress and remaining time.
+
 ## 1.6.0
 
 - New design without frames: a larger picture, clearer text and the same letters on every computer.

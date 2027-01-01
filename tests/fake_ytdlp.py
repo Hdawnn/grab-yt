@@ -8,7 +8,7 @@ from pathlib import Path
 from youtube_formats import INFO
 
 args = sys.argv[1:]
-url = args[-1]
+url = sys.stdin.readline().strip() if "--batch-file" in args else args[-1]
 if "--dump-single-json" in args:
     if "lookupslow" in url:
         time.sleep(0.8)
@@ -51,6 +51,9 @@ if "fail" in url:
 if "outdated" in url and ("forever" in url or not (temp / "tried").exists()):
     (temp / "tried").write_text("")
     print("ERROR: unable to download video data: HTTP Error 403: Forbidden", flush=True)
+    sys.exit(1)
+if "refused" in url and "youtube:formats=dashy" in args:
+    print("[download] Got error: HTTP Error 403: Forbidden. Giving up after 10 retries", flush=True)
     sys.exit(1)
 if "slow" in url and "lookupslow" not in url:
     time.sleep(60)

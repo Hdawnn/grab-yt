@@ -13,7 +13,7 @@ function Wait-For($what, [scriptblock]$condition) {
 }
 
 function Get-Window {
-  Get-Process ytdownloader -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq "grab-yt"
+  Get-Process ytdownloader -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq "Grab"
 }
 
 $file = Split-Path $Setup -Leaf

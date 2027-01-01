@@ -33,7 +33,12 @@ GitHub Actions runs the same checks on Windows and Ubuntu for every push to `mai
 - **One process per download.** The interface stays responsive, cancelling also stops ffmpeg, and one
   failure does not affect the others.
 - **Tools installed apart from the app.** Sites change often: yt-dlp can be updated without a new
-  version of grab-yt.
+  version of the app.
+- **Files fetched in pieces.** yt-dlp's `formats=dashy` option splits YouTube files, which arrive over
+  several connections. `core/parts.py` only lets an interrupted download go on this way from a sound
+  file, and a refused piece brings back a single connection.
+- **An engine in waiting.** One yt-dlp process is started in advance and reads the next link from its
+  standard input, which saves its start-up time.
 - **Files finished aside, then moved.** An unfinished file never appears in the destination folder,
   and an existing one is never replaced.
 - **Sizes predicted, not asked.** `core/formats.py` applies yt-dlp's ranking to the tracks of a video.
@@ -41,7 +46,8 @@ GitHub Actions runs the same checks on Windows and Ubuntu for every push to `mai
 - **Updates.** The app reads `latest.json` from the latest release, checks the SHA-256 of the file it
   downloads, then closes while the installer replaces it.
 - **Internal name.** The package, executable and settings folder are called `ytdownloader`. Renaming
-  them would lose the settings of installed versions.
+  them would lose the settings of installed versions. The release files keep the name `grab-yt`, which
+  installed versions look for when they update.
 
 ## Change the icon
 

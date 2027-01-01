@@ -53,7 +53,7 @@ jobs:
           $version = python -c "import ytdownloader; print(ytdownloader.__version__)"
           & $iscc.FullName "/DAppVersion=$version" packaging\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "The installer could not be built" }
-          & $iscc.FullName /DAppVersion=1.2.0 /DAppName=GRAB-ytb "/O$PWD\previous" packaging\installer.iss
+          & $iscc.FullName /DAppVersion=1.6.0 /DAppName=grab-yt "/O$PWD\previous" packaging\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "The previous installer could not be built" }
 
       - name: Upgrade from the former name, run, uninstall (Windows)
@@ -71,13 +71,13 @@ jobs:
           }
           $setup = "grab-yt-windows-x64-setup.exe"
           $silent = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
-          $app = "$env:LOCALAPPDATA\Programs\GRAB-ytb"  # an update stays where the app was
+          $app = "$env:LOCALAPPDATA\Programs\grab-yt"  # an update stays where the app was
           $menu = [Environment]::GetFolderPath("Programs")
           $desktop = [Environment]::GetFolderPath("Desktop")
           $settings = "$env:LOCALAPPDATA\ytdownloader\settings.json"
           Invoke-Checked "previous\$setup" "$silent /TASKS=desktopicon"
           foreach ($folder in $menu, $desktop) {
-            if (-not (Test-Path "$folder\GRAB-ytb.lnk")) { throw "No old shortcut in $folder" }
+            if (-not (Test-Path "$folder\grab-yt.lnk")) { throw "No old shortcut in $folder" }
           }
           New-Item -Force $settings -Value '{"parallel_downloads": 5, "color": "#1d3a31"}' | Out-Null
           Set-Content "$app\ytdownloader.exe" "old"
@@ -87,20 +87,20 @@ jobs:
           if ((Get-FileHash "$app\ytdownloader.exe").Hash -ne $built) { throw "Not upgraded" }
           if (Test-Path "$app\_internal\old.txt") { throw "Old files left" }
           foreach ($folder in $menu, $desktop) {
-            if (Test-Path "$folder\GRAB-ytb.lnk") { throw "Old shortcut left in $folder" }
-            if (-not (Test-Path "$folder\grab-yt.lnk")) { throw "No new shortcut in $folder" }
+            if (Test-Path "$folder\grab-yt.lnk") { throw "Old shortcut left in $folder" }
+            if (-not (Test-Path "$folder\Grab.lnk")) { throw "No new shortcut in $folder" }
           }
           $listed = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* |
-            Where-Object DisplayName -match "grab-yt"
+            Where-Object DisplayName -match "^(Grab|grab-yt)"
           if (@($listed).Count -ne 1) { throw "Installed programs: $($listed.DisplayName)" }
           Invoke-Checked "$app\ytdownloader.exe" "--self-test"
           $name = (Get-Item "$app\ytdownloader.exe").VersionInfo.FileDescription
-          if ($name -ne "grab-yt") { throw "Unexpected program name: $name" }
+          if ($name -ne "Grab") { throw "Unexpected program name: $name" }
           $window = Start-Process "$app\ytdownloader.exe" -PassThru
           Start-Sleep 8
           $window.Refresh()
           if ($window.HasExited) { throw "The app closed by itself" }
-          if ($window.MainWindowTitle -ne "grab-yt") { throw "Title: $($window.MainWindowTitle)" }
+          if ($window.MainWindowTitle -ne "Grab") { throw "Title: $($window.MainWindowTitle)" }
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
           $picture = [Drawing.Bitmap]::new($screen.Width, $screen.Height)

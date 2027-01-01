@@ -14,8 +14,9 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QProcess, Signal
 
 from ..core.errors import explain, may_be_outdated
-from ..core.media import Collection, Media
+from ..core.media import Collection, Media, is_youtube_link
 from ..core.options import DownloadOptions, NetworkOptions, download_command, unique_path
+from ..core.parts import can_split
 from ..core.progress import ProgressTracker
 from ..core.store import History, JobRecord
 from .process import LineReader, Lookup, kill_tree, lookup_command, make_process
@@ -69,6 +70,7 @@ class Job(QObject):
         self._base_command: list[str] = []
         self._network = NetworkOptions()
         self._used_lookup = False
+        self.split_refused = False  # the site only accepted a single connection
         self._lookup = lookup
         if lookup:
             lookup.setParent(self)
@@ -121,6 +123,7 @@ class Job(QObject):
 
     def start(self, base_command: list[str], network: NetworkOptions) -> None:
         self._base_command, self._network = base_command, network
+        self._check_parts()
         self.message = ""
         try:
             self.destination.mkdir(parents=True, exist_ok=True)
@@ -256,9 +259,19 @@ class Job(QObject):
         elif path and Path(path).is_file():
             self._deliver(Path(path))
         elif self._used_lookup and not self.tracker.clip_out_of_range:
-            self._launch()  # the links found earlier may have expired: start from the URL
+            # The links found earlier may have expired: start from the URL.
+            self._check_parts()
+            self._launch()
+        elif self._network.connections > 1 and self.tracker.refusal:
+            self._network = replace(self._network, split=False)
+            self.split_refused = True
+            self._launch()
         else:
-            self._fail(self.tracker.error)
+            self._fail(self.tracker.error or self.tracker.refusal)
+
+    def _check_parts(self) -> None:
+        if is_youtube_link(self.media.url) and not can_split(self._work_dir / "parts"):
+            self._network = replace(self._network, split=False)
 
     def _deliver(self, source: Path) -> None:
         """Move the finished file to its destination, without replacing another one."""
@@ -314,6 +327,7 @@ class DownloadQueue(QObject):
         self._history = history
         self.jobs: list[Job] = []
         self._ended: list[Job] = []
+        self._split = True  # until a site refuses it
         self._paused = True
         self._pumping = False
 
@@ -355,6 +369,7 @@ class DownloadQueue(QObject):
             job.hold()
             self.tools_suspected.emit()
         if job.state is State.DONE:
+            self._split = self._split and not job.split_refused
             # Losing an entry only means that a file could be downloaded again.
             with contextlib.suppress(OSError):
                 self._history.add(job.key, Path(job.tracker.filepath))
@@ -436,5 +451,6 @@ class DownloadQueue(QObject):
                 job.discard_partial_files()
                 job.complete(saved)
             else:
-                job.start(self._command(), self._network())
+                network = self._network()
+                job.start(self._command(), replace(network, split=network.split and self._split))
                 running += job.state is State.RUNNING

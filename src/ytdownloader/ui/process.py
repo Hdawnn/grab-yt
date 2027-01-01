@@ -51,8 +51,17 @@ def lookup_command(base: list[str], network: NetworkOptions, url: str, *options:
     return [*base, *network.args(), *fixed, *options, "--", url]
 
 
+def waiting_command(base: list[str], network: NetworkOptions) -> list[str]:
+    """Looks up one video, whose link comes later through the standard input."""
+    fixed = ["--dump-single-json", "--flat-playlist", "--no-playlist", "--batch-file", "-"]
+    return [*base, *network.args(), *fixed]
+
+
 class Lookup(QObject):
-    """Fetches metadata; its raw answer lets a download skip that step."""
+    """Fetches metadata; its raw answer lets a download skip that step.
+
+    Starting yt-dlp takes about a second. Without a link, it starts anyway and waits for `open`.
+    """
 
     finished = Signal()  # never emitted after cancel()
 
@@ -66,7 +75,13 @@ class Lookup(QObject):
         self._process = make_process(self)
         self._process.finished.connect(self._on_finished)
         self._process.errorOccurred.connect(self._on_error)
+        self.command = command
         self._process.start(command[0], command[1:])
+
+    def open(self, url: str) -> None:
+        self.url = url
+        self._process.write(f"{url}\n".encode())
+        self._process.closeWriteChannel()
 
     def cancel(self) -> None:
         self.running = False

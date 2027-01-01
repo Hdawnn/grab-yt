@@ -26,6 +26,7 @@ from ytdownloader.core.options import (
     safe_folder_name,
     unique_path,
 )
+from ytdownloader.core.parts import PIECE, can_split
 from ytdownloader.core.progress import ProgressTracker
 from ytdownloader.core.settings import Settings
 from ytdownloader.core.store import History, JobRecord, load_queue, save_queue
@@ -447,3 +448,49 @@ def test_unusable_color_is_replaced(tmp_path, color):
     settings = Settings.load(path)
     assert settings.color == Settings().color
     assert not settings.notify
+
+
+def test_files_are_fetched_in_pieces_unless_the_speed_is_limited(tmp_path):
+    def connections(**network):
+        args = download_command("u", DownloadOptions(), NetworkOptions(**network), tmp_path)
+        assert "--abort-on-unavailable-fragments" in args  # never a file with a hole
+        return int(option(args, "--concurrent-fragments")), "youtube:formats=dashy" in args
+
+    assert connections() == (4, True)
+    assert connections(rate_limit_kib=500) == (1, False)
+    assert connections(split=False) == (1, False)
+
+
+@pytest.mark.parametrize(
+    ("size", "pieces", "expected"),
+    [
+        (2 * PIECE, 2, True),
+        (2 * PIECE, 1, False),  # stopped before the last piece was counted
+        (PIECE + 5, 1, False),  # stopped while a piece was being written
+        (PIECE, None, False),  # started with a single connection
+    ],
+)
+def test_pieces_only_go_on_from_a_sound_file(tmp_path, size, pieces, expected):
+    with (tmp_path / "t.f1.mp4.part").open("wb") as part:
+        part.truncate(size)
+    if pieces is not None:
+        state = {"downloader": {"current_fragment": {"index": pieces}}}
+        (tmp_path / "t.f1.mp4.ytdl").write_text(json.dumps(state))
+    unfinished = tmp_path / "t.f1.mp4.part-Frag3.part"
+    unfinished.write_text("x")
+    assert can_split(tmp_path) is expected
+    assert not unfinished.exists()
+    assert can_split(tmp_path / "missing")
+
+
+def test_progress_trusts_the_exact_size():
+    tracker = ProgressTracker()
+    tracker.feed(
+        '@@I ["1+2",[{"format_id":"1","filesize":80},{"format_id":"2","filesize":20}],"t"]'
+    )
+    tracker.feed('@@P ["1",40,NA,400,10,99]')
+    assert (tracker.fraction, tracker.eta) == (pytest.approx(0.4), 4)
+    tracker = ProgressTracker()
+    tracker.feed('@@I ["1",NA,"t",NA,NA,200]')
+    tracker.feed('@@P ["1",50,NA,900,10,99]')
+    assert tracker.fraction == 0.25

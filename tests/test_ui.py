@@ -185,6 +185,45 @@ def test_expired_lookup_falls_back_to_the_url(qtbot, window):
     assert not download.message
 
 
+def test_refused_pieces_fall_back_to_one_connection(qtbot, window):
+    window.queue.add(job(window, "refused1"))
+    wait_done(qtbot, window)
+    first = window.queue.jobs[0]
+    assert first.split_refused and not first.message
+    window.queue.add(job(window, "refused2"))  # the next ones do not even try
+    wait_done(qtbot, window, 2)
+    assert not window.queue.jobs[1].split_refused
+
+
+def test_file_started_by_an_older_version_goes_on_alone(qtbot, window):
+    started = Job(Media(watch("refused0000"), "x"), DownloadOptions(), Path("unused"))
+    started.destination = Path(window.settings.destination)
+    parts = started._work_dir = started.destination / ".parts"
+    (parts / "parts").mkdir(parents=True)
+    (parts / "parts" / "x.mp4.part").write_text("beginning")
+    window.queue.add(started)
+    wait_done(qtbot, window)
+    assert not started.split_refused  # pieces were not asked for
+
+
+def test_engine_waits_for_the_next_link(qtbot, window):
+    spare = window._spare
+    assert spare.running
+    window._receive(watch("prefetched0"))
+    assert window._prefetch is spare
+    qtbot.waitUntil(lambda: not spare.running, timeout=5000)
+    assert isinstance(spare.result, Media)
+    following = window._spare
+    assert following is not spare and following.running
+    window.settings.cookies_browser = "firefox"
+    window._apply_settings()  # one started with the former settings is of no use
+    assert not following.running
+    assert "firefox" in window._spare.command
+    last = window._spare
+    window.close()
+    assert window._spare is None and not last.running
+
+
 def test_failed_lookup_is_silent_until_download(qtbot, window):
     window._receive(watch("fail0000000"))
     qtbot.waitUntil(lambda: not window._prefetch.running, timeout=5000)

@@ -50,7 +50,7 @@ from ..core.updates import RELEASES, install_update, updatable_file
 from .background import EngineInstaller
 from .downloads import DownloadQueue, Job, State
 from .notifier import Notifier, summary
-from .process import Lookup, lookup_command
+from .process import Lookup, lookup_command, waiting_command
 from .settings_dialog import SettingsDialog
 from .theme import SCROLL_BAR, apply_theme, paint_title_bar
 from .thumbnails import Logo, ThumbnailLoader
@@ -84,6 +84,7 @@ class MainWindow(QMainWindow):
         if not settings.destination:
             settings.destination = _default_destination()
         self._prefetch: Lookup | None = None  # a video, looked up as soon as its link appears
+        self._spare: Lookup | None = None  # started in advance, waiting for a link
         self._listing: Lookup | None = None  # a playlist, channel or search the user asked for
         self._listing_query = Query("")
         self._list_again: Callable[[], None] | None = None  # once the tools are updated
@@ -279,6 +280,7 @@ class MainWindow(QMainWindow):
             self.installer.start(self.engine, missing)
             return
         self.queue.resume()
+        self._prepare_spare()
         if self.engine.update_due():
             self.installer.start(self.engine, ["yt-dlp"])  # quiet: the app stays usable
 
@@ -297,6 +299,7 @@ class MainWindow(QMainWindow):
         if ready:
             self.queue.resume()
         self._start_prefetch()
+        self._prepare_spare()
         self._try_again()
 
     def _on_engine_failed(self, message: str) -> None:
@@ -357,11 +360,34 @@ class MainWindow(QMainWindow):
         self.preview.clear()
         self.options.set_media(None)
         if query.is_video and not self.engine.missing():
-            self._prefetch = self._lookup(query, "--no-playlist")
+            self._prefetch = self._take_spare()
+            self._prefetch.open(query.url)
             self._prefetch.finished.connect(self._on_prefetched)
             self.preview.show_link(Media(query.url, "Loading the details…"), "Ready to download")
 
+    def _take_spare(self) -> Lookup:
+        self._prepare_spare()
+        spare, self._spare = self._spare, None
+        return spare
+
+    def _prepare_spare(self) -> None:
+        """Have a yt-dlp ready for the next link, started with the current tools and settings."""
+        if self.engine.missing():
+            return
+        command = waiting_command(self.engine.paths().base_command(), self._network())
+        if self._spare and self._spare.running and self._spare.command == command:
+            return
+        self._drop_spare()
+        self._spare = Lookup("", command, self)
+
+    def _drop_spare(self) -> None:
+        if self._spare:
+            self._spare.cancel()
+            self._spare.deleteLater()
+            self._spare = None
+
     def _on_prefetched(self) -> None:
+        self._prepare_spare()
         if isinstance(self._prefetch.result, Media):
             self.preview.show_media(self._prefetch.result)
             self.options.set_media(self._prefetch.result)
@@ -704,6 +730,7 @@ class MainWindow(QMainWindow):
         self._save_settings()
         self._drop_prefetch()  # it used the previous cookies
         self._start_prefetch()
+        self._prepare_spare()
         self.queue.pump()
 
     def _network(self) -> NetworkOptions:
@@ -741,6 +768,7 @@ class MainWindow(QMainWindow):
                 return
         self._typing.stop()
         self._drop_prefetch()
+        self._drop_spare()
         self._stop_listing()
         self.queue.changed.disconnect(self._saving.start)
         self._save_queue()  # before stopping: what is running now must resume next time

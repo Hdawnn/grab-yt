@@ -38,6 +38,7 @@ Clip = tuple[float, float | None]
 
 # Containers in which yt-dlp can embed a thumbnail.
 _THUMBNAIL_CONTAINERS = {"mp4", "mkv", "mp3", "m4a", "opus", "flac", "original"}
+_CONNECTIONS = 4  # per download; more of them make sites refuse requests sooner
 GAP = "    "  # between details shown on one line
 
 
@@ -77,9 +78,18 @@ class NetworkOptions:
     rate_limit_kib: int = 0  # 0 = unlimited
     cookies_browser: str = ""
     cookies_file: str = ""
+    split: bool = True  # fetch several pieces of a file at once
+
+    @property
+    def connections(self) -> int:
+        # yt-dlp applies the speed limit to each connection, not to their sum.
+        return 1 if self.rate_limit_kib > 0 or not self.split else _CONNECTIONS
 
     def args(self) -> list[str]:
         args = ["--socket-timeout", "20", "--retries", "10", "--fragment-retries", "10"]
+        if self.connections > 1:
+            # YouTube sends whole files: this makes yt-dlp ask for them in pieces.
+            args += ["--extractor-args", "youtube:formats=dashy"]
         if self.rate_limit_kib > 0:
             args += ["--limit-rate", f"{self.rate_limit_kib}K"]
         if self.cookies_file:
@@ -223,7 +233,8 @@ def download_command(
         "--no-playlist",
         *("--match-filters", "!is_live"),  # a live stream would record until it ends
         "--ignore-errors",  # a missing subtitle must not cancel the video
-        *("--concurrent-fragments", "4"),
+        *("--concurrent-fragments", str(network.connections)),
+        "--abort-on-unavailable-fragments",  # instead of leaving a hole in the file
         *network.args(),
         *format_args(options),
         *("-P", f"home:{work_dir / 'done'}", "-P", f"temp:{work_dir / 'parts'}"),
