@@ -28,7 +28,7 @@ A fast, clean desktop app for Windows and Linux.
 | **Visual** | The thumbnail, channel and duration of each video, from the link to the finished file |
 | **Your color** | Dark by default, or any color you pick with the mouse |
 | **Direct download** | Copy a link, open the app: the video is there. No analysis step. |
-| **Fast** | Each YouTube file arrives in several pieces at once, at the same quality |
+| **Fast** | Title and picture at once, while the download engine is already at work |
 | **Video** | MP4, MKV or WebM, up to 8K, with the size of the file before you download |
 | **Music** | MP3, M4A, Opus, FLAC, WAV or the original track |
 | **In bulk** | Playlists, channels, search results, or several links pasted at once |
@@ -105,7 +105,8 @@ without restoring any detail.
 
 ### Good to know
 
-- A *Speed limit* in *Settings* also turns off downloading in several pieces.
+- *Settings* can download YouTube files in several pieces at once. This is experimental: it may be
+  faster, or refused by YouTube. It needs *Speed limit* to stay on *Unlimited*.
 - When a resolution does not exist, the closest lower one is used. Sizes are estimates.
 - Only YouTube links are picked up from the clipboard, and nothing else in it is used. This can be
   turned off in *Settings*.

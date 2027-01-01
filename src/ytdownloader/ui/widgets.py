@@ -488,6 +488,8 @@ class JobRow(QFrame):
     def __init__(self, job: Job, loader: ThumbnailLoader) -> None:
         super().__init__()
         self.setObjectName("row")
+        # A lone row stays under the title instead of filling the window.
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.job = job
         self.picture = Thumbnail(loader, 110)
         self.picture.clicked.connect(self._open_file)
@@ -546,6 +548,10 @@ class JobRow(QFrame):
         self.folder.setVisible(state is State.DONE)
         self.remove.setVisible(state not in ACTIVE)
         self.bar.setVisible(state in (State.RUNNING, State.CANCELLED))
+        # Until the first bytes arrive, the bar moves by itself to show that work goes on.
+        length = 0 if state is State.RUNNING and not job.tracker.fraction else 1000
+        if self.bar.maximum() != length:
+            self.bar.setRange(0, length)
         self.bar.setValue(round(job.tracker.fraction * 1000))
         names = {State.FAILED: "error", State.RUNNING: "status"}
         name = names.get(state, "detail")
@@ -567,7 +573,7 @@ class JobRow(QFrame):
         if tracker.step:
             return tracker.step
         if not tracker.fraction:
-            return "Fetching video info"
+            return "Starting the download" if tracker.title else "Fetching video info"
         parts = [f"{tracker.fraction:.0%}"]
         if tracker.speed:
             parts.append(f"{format_size(tracker.speed)}/s")

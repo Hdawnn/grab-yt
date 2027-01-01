@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.1
+
+- The title and channel of a YouTube video appear at once, without waiting for the full details.
+- The video stays in the preview after *Download* is pressed.
+- The progress bar moves while a download is being prepared.
+- A lone download is shown right under the title of the list.
+- Downloading in several pieces is now off by default. Turn it on in *Settings* to try it.
+
 ## 1.7.0
 
 - The app is now called Grab. Updating replaces the shortcuts and keeps the settings.

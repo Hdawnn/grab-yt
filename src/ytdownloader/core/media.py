@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
+from .engine import EngineError, read_url
 from .formats import Tracks, read_tracks
 
 SEARCH_RESULTS = 15
@@ -117,6 +119,15 @@ def _youtube_video_id(url: str) -> str:
     elif host == "youtube.com" and (short := re.match(r"^/(?:shorts|live)/([^/]+)", parts.path)):
         candidate = short[1]
     return candidate if re.fullmatch(r"[\w-]{11}", candidate) else ""
+
+
+def quick_details(url: str) -> Media:
+    """Title and channel of a YouTube video, from a service that answers at once."""
+    try:
+        data = json.loads(read_url(f"https://www.youtube.com/oembed?{urlencode({'url': url})}"))
+        return Media(url, str(data["title"]), str(data.get("author_name") or ""))
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise EngineError(f"No details: {error}") from error
 
 
 def parse_result(data: dict) -> Media | Collection:

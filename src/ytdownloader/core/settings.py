@@ -17,6 +17,7 @@ class Settings:
     destination: str = ""
     parallel_downloads: int = 3
     rate_limit_kib: int = 0
+    split_downloads: bool = False
     cookies_browser: str = ""
     cookies_file: str = ""
     subtitle_languages: str = "en"

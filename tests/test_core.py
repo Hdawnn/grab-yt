@@ -450,15 +450,15 @@ def test_unusable_color_is_replaced(tmp_path, color):
     assert not settings.notify
 
 
-def test_files_are_fetched_in_pieces_unless_the_speed_is_limited(tmp_path):
+def test_files_are_fetched_in_pieces_only_when_asked(tmp_path):
     def connections(**network):
         args = download_command("u", DownloadOptions(), NetworkOptions(**network), tmp_path)
         assert "--abort-on-unavailable-fragments" in args  # never a file with a hole
         return int(option(args, "--concurrent-fragments")), "youtube:formats=dashy" in args
 
-    assert connections() == (4, True)
-    assert connections(rate_limit_kib=500) == (1, False)
-    assert connections(split=False) == (1, False)
+    assert connections() == (1, False)
+    assert connections(split=True) == (4, True)
+    assert connections(split=True, rate_limit_kib=500) == (1, False)
 
 
 @pytest.mark.parametrize(

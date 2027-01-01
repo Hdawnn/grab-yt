@@ -142,6 +142,12 @@ class Job(QObject):
             self._launch()
         self.changed.emit()
 
+    def name(self, details: Media) -> None:
+        """Show a title until yt-dlp gives the full details."""
+        if self.media.title == self.media.url:
+            self.media = replace(self.media, title=details.title, author=details.author)
+            self.changed.emit()
+
     def complete(self, path: Path) -> None:
         """Finish at once with a file from an earlier download."""
         self.tracker.filepath, self.tracker.fraction = str(path), 1.0

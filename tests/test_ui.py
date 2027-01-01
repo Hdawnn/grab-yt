@@ -15,7 +15,7 @@ from ytdownloader.core.options import DownloadOptions, Kind
 from ytdownloader.core.settings import Settings
 from ytdownloader.core.store import load_queue
 from ytdownloader.core.updates import Update
-from ytdownloader.ui import main_window, thumbnails, updater
+from ytdownloader.ui import background, main_window, thumbnails, updater
 from ytdownloader.ui.background import EngineInstaller
 from ytdownloader.ui.downloads import Job, State
 from ytdownloader.ui.main_window import MainWindow
@@ -78,6 +78,7 @@ def window(qtbot, tmp_path, monkeypatch, fetched):
     # pytest-qt closes the window, so the confirmation has to answer itself.
     yes = QMessageBox.StandardButton.Yes
     monkeypatch.setattr(QMessageBox, "question", lambda *_: yes)
+    monkeypatch.setattr(background, "quick_details", quick_details)
     settings = Settings(destination=str(tmp_path / "out"), parallel_downloads=2)
     engine = FakeEngine(tmp_path / "tools", tools={})
     # Never touch the real desktop, and keep what would have been shown.
@@ -90,6 +91,12 @@ def window(qtbot, tmp_path, monkeypatch, fetched):
 
 
 messages: list[tuple[str, str]] = []
+
+
+def quick_details(url):
+    if "lookupslow" not in url:
+        raise EngineError("no answer")
+    return Media(url, "Quick title", "Quick channel")
 
 
 @pytest.fixture
@@ -154,6 +161,42 @@ def test_download_waits_for_running_lookup(qtbot, window):
     assert "reused lookup" in download.log
 
 
+def test_title_appears_before_the_lookup_ends(qtbot, window):
+    window._receive(watch("lookupslow0"))
+    title, author = window.preview.title, window.preview.author
+    qtbot.waitUntil(lambda: title.full_text() == "Quick title", timeout=700)
+    assert author.full_text() == "Quick channel"
+    assert window._prefetch.running
+    window.download_button.click()
+    row = window._rows[window.queue.jobs[0]]
+    assert row.title.full_text() == "Quick title"
+    qtbot.waitUntil(lambda: row.height() == row.sizeHint().height(), timeout=500)
+    assert row.bar.maximum() == 0  # moves by itself while there is nothing to measure
+    wait_done(qtbot, window)
+
+
+def test_title_found_after_the_click_reaches_the_queue(qtbot, window):
+    window._receive(watch("lookupslow0"))
+    window.download_button.click()
+    row = window._rows[window.queue.jobs[0]]
+    qtbot.waitUntil(lambda: row.title.full_text() == "Quick title", timeout=700)
+    assert window.preview.title.full_text() == "Quick title"
+    wait_done(qtbot, window)
+
+
+def test_downloaded_video_stays_in_the_preview(qtbot, window, fetched):
+    window._receive(watch("prefetched0"))
+    window.download_button.click()
+    qtbot.waitUntil(lambda: shown(window.preview.picture) == "#ff0000", timeout=3000)
+    wait_done(qtbot, window)
+    assert window.url.text() == ""
+    assert window.preview.title.full_text() == "Real title"
+    assert shown(window.preview.picture) == "#ff0000"
+    assert window._rows[window.queue.jobs[0]].bar.maximum() == 1000
+    window.clear.click()
+    assert window.preview.title.full_text() == "No video yet"
+
+
 def test_cancel_while_waiting_for_lookup(qtbot, window):
     window._receive(watch("lookupslow0"))
     window.download_button.click()
@@ -186,6 +229,7 @@ def test_expired_lookup_falls_back_to_the_url(qtbot, window):
 
 
 def test_refused_pieces_fall_back_to_one_connection(qtbot, window):
+    window.settings.split_downloads = True
     window.queue.add(job(window, "refused1"))
     wait_done(qtbot, window)
     first = window.queue.jobs[0]
@@ -196,6 +240,7 @@ def test_refused_pieces_fall_back_to_one_connection(qtbot, window):
 
 
 def test_file_started_by_an_older_version_goes_on_alone(qtbot, window):
+    window.settings.split_downloads = True
     started = Job(Media(watch("refused0000"), "x"), DownloadOptions(), Path("unused"))
     started.destination = Path(window.settings.destination)
     parts = started._work_dir = started.destination / ".parts"

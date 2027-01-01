@@ -47,7 +47,7 @@ from ..core.options import DownloadOptions, NetworkOptions, safe_folder_name
 from ..core.settings import Settings
 from ..core.store import History, load_queue, save_queue
 from ..core.updates import RELEASES, install_update, updatable_file
-from .background import EngineInstaller
+from .background import EngineInstaller, QuickDetails
 from .downloads import DownloadQueue, Job, State
 from .notifier import Notifier, summary
 from .process import Lookup, lookup_command, waiting_command
@@ -72,6 +72,9 @@ _COLUMNS_GAP = 28  # between the picture and the options
 _UPDATE_CHECK = 24 * 3600 * 1000  # milliseconds
 
 
+_LOADING = "Loading the details…"
+
+
 class MainWindow(QMainWindow):
     def __init__(self, settings: Settings, settings_path: Path, engine: Engine) -> None:
         super().__init__()
@@ -84,6 +87,8 @@ class MainWindow(QMainWindow):
         if not settings.destination:
             settings.destination = _default_destination()
         self._prefetch: Lookup | None = None  # a video, looked up as soon as its link appears
+        self._quick: Media | None = None  # title and channel, known before the rest
+        self._followed: Job | None = None  # stays in the preview once its download is asked for
         self._spare: Lookup | None = None  # started in advance, waiting for a link
         self._listing: Lookup | None = None  # a playlist, channel or search the user asked for
         self._listing_query = Query("")
@@ -114,6 +119,8 @@ class MainWindow(QMainWindow):
         self._saving.timeout.connect(self._save_queue)
         self.notifier = Notifier(self)
         self.notifier.clicked.connect(self._bring_to_front)
+        self.quick_details = QuickDetails(self)
+        self.quick_details.found.connect(self._on_quick_details)
         self.installer = EngineInstaller(self)
         self.installer.progress.connect(self._on_engine_progress)
         self.installer.finished.connect(self._on_engine_ready)
@@ -357,13 +364,33 @@ class MainWindow(QMainWindow):
         self._drop_prefetch()
         if self._notice_about_input:
             self._set_notice("")
-        self.preview.clear()
+        if self.url.text().strip():
+            self._followed = None
+        self._show_followed()
         self.options.set_media(None)
         if query.is_video and not self.engine.missing():
             self._prefetch = self._take_spare()
             self._prefetch.open(query.url)
             self._prefetch.finished.connect(self._on_prefetched)
-            self.preview.show_link(Media(query.url, "Loading the details…"), "Ready to download")
+            self.quick_details.fetch(query.url)
+            self.preview.show_link(Media(query.url, _LOADING), "Ready to download")
+
+    def _on_quick_details(self, details: Media) -> None:
+        self._quick = details
+        for job in self.queue.jobs:
+            if job.media.url == details.url:
+                job.name(details)
+        lookup = self._prefetch
+        if lookup and lookup.url == details.url and not isinstance(lookup.result, Media):
+            self.preview.show_link(details, details.author)
+
+    def _show_followed(self) -> None:
+        job = self._followed
+        if not job:
+            self.preview.clear()
+        elif not self._prefetch:
+            title = _LOADING if job.title == job.media.url else job.title
+            self.preview.show_media(replace(job.media, title=title))
 
     def _take_spare(self) -> Lookup:
         self._prepare_spare()
@@ -393,6 +420,8 @@ class MainWindow(QMainWindow):
             self.options.set_media(self._prefetch.result)
         else:  # the download will try again and report the reason
             link = Media(self._prefetch.url, "Details not available")
+            if self._quick and self._quick.url == link.url:
+                link = self._quick
             self.preview.show_link(link, "The download will try again")
 
     def _drop_prefetch(self) -> None:
@@ -511,13 +540,24 @@ class MainWindow(QMainWindow):
         if lookup:
             lookup.finished.disconnect()
         media = Media(url, url)
+        if self._quick and self._quick.url == url:
+            media = self._quick
         if lookup and isinstance(lookup.result, Media):
             media = replace(lookup.result, url=url)
         folder = Path(self.settings.destination)
         self._save_settings()
         self.url.clear()
         self._set_notice("")
-        self._enqueue([Job(media, options, folder, lookup=lookup)])
+        job = Job(media, options, folder, lookup=lookup)
+        self._enqueue([job])
+        if job in self.queue.jobs:
+            self._followed = job
+            job.changed.connect(self._on_followed_changed)
+            self._show_followed()
+
+    def _on_followed_changed(self) -> None:
+        if self.sender() is self._followed:
+            self._show_followed()
 
     def _download_selection(self) -> None:
         collection, selected = self._collection, self.collection.selected()
@@ -583,6 +623,9 @@ class MainWindow(QMainWindow):
         self._rows_layout.insertWidget(self._rows_layout.count() - 1, row)
 
     def _remove_row(self, job: Job) -> None:
+        if job is self._followed:
+            self._followed = None
+            self._start_prefetch()
         row = self._rows.pop(job)
         self._rows_layout.removeWidget(row)
         row.deleteLater()
@@ -735,7 +778,10 @@ class MainWindow(QMainWindow):
 
     def _network(self) -> NetworkOptions:
         return NetworkOptions(
-            self.settings.rate_limit_kib, self.settings.cookies_browser, self.settings.cookies_file
+            self.settings.rate_limit_kib,
+            self.settings.cookies_browser,
+            self.settings.cookies_file,
+            self.settings.split_downloads,
         )
 
     def _save_settings(self) -> None:

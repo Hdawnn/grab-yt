@@ -8,6 +8,21 @@ import threading
 from PySide6.QtCore import QObject, Signal
 
 from ..core.engine import Engine, EngineError
+from ..core.media import quick_details
+
+
+class QuickDetails(QObject):
+    """Names a video while yt-dlp is still at work; without an answer, nothing happens."""
+
+    found = Signal(object)
+
+    def fetch(self, url: str) -> None:
+        def work() -> None:
+            # The window may close in the meantime, leaving the signal without a receiver.
+            with contextlib.suppress(EngineError, RuntimeError):
+                self.found.emit(quick_details(url))
+
+        threading.Thread(target=work, daemon=True).start()
 
 
 class EngineInstaller(QObject):

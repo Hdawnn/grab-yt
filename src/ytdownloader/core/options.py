@@ -78,7 +78,7 @@ class NetworkOptions:
     rate_limit_kib: int = 0  # 0 = unlimited
     cookies_browser: str = ""
     cookies_file: str = ""
-    split: bool = True  # fetch several pieces of a file at once
+    split: bool = False  # fetch several pieces of a file at once
 
     @property
     def connections(self) -> int:

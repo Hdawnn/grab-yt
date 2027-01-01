@@ -20,7 +20,7 @@ from PySide6.QtCore import QObject
 from youtube_formats import INFO
 from ytdownloader.core.engine import Engine
 from ytdownloader.core.formats import audio_size, read_tracks, resolutions, video_size
-from ytdownloader.core.media import Media
+from ytdownloader.core.media import Media, quick_details
 from ytdownloader.core.options import DownloadOptions, Kind, NetworkOptions, format_args
 from ytdownloader.ui.downloads import Job, State
 from ytdownloader.ui.process import Lookup, waiting_command
@@ -275,3 +275,9 @@ def test_real_engine_waits_for_a_link(qtbot, paths, base_url):
         with qtbot.waitSignal(lookup.finished, timeout=20000):
             lookup.open(f"{base_url}/h264/clip.mpd")
         assert isinstance(lookup.result, Media), lookup.error
+
+
+def test_quick_details_come_from_youtube():
+    details = quick_details("https://www.youtube.com/watch?v=aqz-KE-bpKQ")
+    assert "Big Buck Bunny" in details.title
+    assert details.author
