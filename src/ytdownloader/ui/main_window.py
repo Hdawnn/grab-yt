@@ -20,7 +20,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
-    QFrame,
     QHBoxLayout,
     QLineEdit,
     QMainWindow,
@@ -53,12 +52,23 @@ from .downloads import DownloadQueue, Job, State
 from .notifier import Notifier, summary
 from .process import Lookup, lookup_command
 from .settings_dialog import SettingsDialog
-from .thumbnails import ThumbnailLoader
+from .theme import SCROLL_BAR, apply_theme, paint_title_bar
+from .thumbnails import Logo, ThumbnailLoader
 from .updater import Updater
-from .widgets import CollectionView, ElidedLabel, JobRow, OptionsPanel, PreviewPanel, label
+from .widgets import (
+    CollectionView,
+    ElidedLabel,
+    JobRow,
+    OptionsPanel,
+    PreviewPanel,
+    label,
+    text_button,
+)
 
 _ROOM_FOR_BOTH = 700  # height needed to show a list above the queue
 _TOOLS_ARE_FRESH = 600  # seconds during which checking the tools again is pointless
+_MARGIN = 24  # on the left and right of the window
+_COLUMNS_GAP = 28  # between the picture and the options
 _UPDATE_CHECK = 24 * 3600 * 1000  # milliseconds
 
 
@@ -120,6 +130,7 @@ class MainWindow(QMainWindow):
         self._typing.setInterval(150)
         self._typing.timeout.connect(self._start_prefetch)
 
+        apply_theme(self, settings.color)
         self._build()
         self._restore_queue()
         self._prepare_engine()
@@ -137,19 +148,24 @@ class MainWindow(QMainWindow):
         self.url.returnPressed.connect(self.submit)
         self.url.textChanged.connect(self._typing.start)
         self.url.textEdited.connect(self._on_edited)
-        paste = QPushButton("Paste")
+        paste = text_button("Paste")
         paste.clicked.connect(lambda: self._receive(QGuiApplication.clipboard().text()))
         self.download_button = QPushButton("Download")
         self.download_button.setObjectName("primary")
         self.download_button.clicked.connect(self.submit)
-        settings = QPushButton("Settings")
+        settings = text_button("Settings")
         settings.clicked.connect(self._open_settings)
-        self.update_button = QPushButton()
+        self.update_button = text_button("")
         self.update_button.clicked.connect(self._update_app)
         self.update_button.hide()
         top = QHBoxLayout()
+        top.setSpacing(0)
+        top.addWidget(Logo(28))
+        top.addSpacing(16)
         top.addWidget(self.url, 1)
-        for button in (paste, self.download_button, settings, self.update_button):
+        top.addWidget(paste)
+        top.addSpacing(18)
+        for button in (self.download_button, settings, self.update_button):
             top.addWidget(button)
 
         self.notice = label(name="muted")
@@ -164,25 +180,22 @@ class MainWindow(QMainWindow):
         notice_row.addWidget(self.notice_bar, 1)
         notice_row.addWidget(self.notice_button)
 
-        self.preview = PreviewPanel(self.thumbnails)
+        self.preview = PreviewPanel(self.thumbnails, self)
         self.options = OptionsPanel(self.settings)
         self.destination = ElidedLabel(self.settings.destination, "muted")
-        change = QPushButton("Change…")
+        change = text_button("Change…")
         change.clicked.connect(self._choose_destination)
         folder = QHBoxLayout()
         folder.addWidget(label("Save to"))
         folder.addWidget(self.destination, 1)
         folder.addWidget(change)
         choices = QVBoxLayout()
-        choices.setSpacing(9)
+        choices.setSpacing(12)
         choices.addWidget(self.options)
         choices.addStretch()
         choices.addLayout(folder)
-        card = QFrame()
-        card.setObjectName("card")
-        columns = QHBoxLayout(card)
-        columns.setContentsMargins(14, 14, 14, 12)
-        columns.setSpacing(18)
+        columns = QHBoxLayout()
+        columns.setSpacing(_COLUMNS_GAP)
         columns.addWidget(self.preview)
         columns.addLayout(choices, 1)
 
@@ -192,19 +205,21 @@ class MainWindow(QMainWindow):
         self.collection.closed.connect(self._close_collection)
         self.collection.hide()
 
-        self.queue_title = label("Downloads", "heading")
-        self.cancel_all = QPushButton("Cancel all")
+        self.queue_count = label(name="muted")
+        self.cancel_all = text_button("Cancel all", "quiet")
         self.cancel_all.clicked.connect(lambda: self._in_bulk(self.queue.cancel_all))
-        self.clear = QPushButton("Clear completed")
+        self.clear = text_button("Clear completed", "quiet")
         self.clear.clicked.connect(lambda: self._in_bulk(self.queue.clear_finished))
         queue_header = QHBoxLayout()
-        queue_header.addWidget(self.queue_title, 1)
+        queue_header.setSpacing(12)
+        queue_header.addWidget(label("Downloads", "section"))
+        queue_header.addWidget(self.queue_count, 1)
         queue_header.addWidget(self.cancel_all)
         queue_header.addWidget(self.clear)
         self._rows_view = QWidget()
         self._rows_view.setObjectName("plain")
         self._rows_layout = QVBoxLayout(self._rows_view)
-        self._rows_layout.setContentsMargins(0, 0, 6, 0)
+        self._rows_layout.setSpacing(0)
         self.empty = label("Videos, playlists, channels, Shorts and YouTube Music links.", "muted")
         self._rows_layout.addWidget(self.empty)
         self._rows_layout.addStretch()
@@ -212,19 +227,26 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(self._rows_view)
+        # The scroll bar takes its place in the margin, so that the rows never move.
+        bar = scroll.verticalScrollBar()
+        bar.rangeChanged.connect(lambda _low, high: self._leave_room(SCROLL_BAR if high else 0))
+        self._leave_room(0)
         self.queue_section = QWidget()
         section = QVBoxLayout(self.queue_section)
         section.setContentsMargins(0, 0, 0, 0)
+        section.setSpacing(8)
         section.addLayout(queue_header)
         section.addWidget(scroll, 1)
 
         central = QWidget()
         layout = QVBoxLayout(central)
-        layout.setContentsMargins(18, 18, 18, 14)
-        layout.setSpacing(12)
+        layout.setContentsMargins(_MARGIN, 20, 0, 0)
+        layout.setSpacing(18)
+        for row in (top, notice_row, columns, queue_header, self.collection.layout()):
+            row.setContentsMargins(0, 0, _MARGIN, 0)
         layout.addLayout(top)
         layout.addLayout(notice_row)
-        layout.addWidget(card)
+        layout.addLayout(columns)
         layout.addWidget(self.collection, 5)
         layout.addWidget(self.queue_section, 2)
         self.setCentralWidget(central)
@@ -505,8 +527,17 @@ class MainWindow(QMainWindow):
         picking = not self.collection.isHidden()
         self.queue_section.setVisible(not picking or self.height() >= _ROOM_FOR_BOTH)
 
+    def _leave_room(self, scroll_bar: int) -> None:
+        self._rows_layout.setContentsMargins(0, 0, _MARGIN - scroll_bar, 0)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        paint_title_bar(self)
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        options = self.options.minimumSizeHint().width()
+        self.preview.fit(self.width() - 2 * _MARGIN - _COLUMNS_GAP - options)
         self._share_height()
 
     def _in_bulk(self, action: Callable[[], int | None]) -> int | None:
@@ -621,8 +652,7 @@ class MainWindow(QMainWindow):
     def _refresh_queue(self) -> None:
         jobs = self.queue.jobs
         done = sum(j.state is State.DONE for j in jobs)
-        suffix = f"  ·  {done}/{len(jobs)} completed" if jobs else ""
-        self.queue_title.setText(f"Downloads{suffix}")
+        self.queue_count.setText(f"{done} of {len(jobs)} completed" if jobs else "")
         self.empty.setVisible(not jobs)
         self.cancel_all.setVisible(bool(self.queue.active()))
         self.clear.setVisible(done > 0)
@@ -663,6 +693,7 @@ class MainWindow(QMainWindow):
         dialog = SettingsDialog(self.settings, self)
         dialog.accepted.connect(self._apply_settings)
         dialog.update_requested.connect(self._update_engine)
+        dialog.color_changed.connect(lambda color: apply_theme(self, color))
         dialog.exec()
 
     def _apply_settings(self) -> None:

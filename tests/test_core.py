@@ -115,7 +115,7 @@ def test_unique_path_never_replaces_a_file(tmp_path):
 def test_clip_times(start, end, expected, text):
     options = DownloadOptions(clip=parse_clip(start, end))
     assert options.clip == expected
-    assert options.label == f"MP4  ·  {text}"
+    assert options.label == f"MP4    {text}"
 
 
 @pytest.mark.parametrize(
@@ -438,3 +438,12 @@ def test_only_some_failures_call_for_newer_tools():
     assert may_be_outdated("unable to download video data: HTTP Error 403: Forbidden")
     for other in ("Private video. Sign in", "Sign in to confirm you\u2019re not a bot", "", "Odd"):
         assert not may_be_outdated(other)
+
+
+@pytest.mark.parametrize("color", ["red", "#12", "#gggggg", "", 5])
+def test_unusable_color_is_replaced(tmp_path, color):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"color": color, "notify": False}))
+    settings = Settings.load(path)
+    assert settings.color == Settings().color
+    assert not settings.notify

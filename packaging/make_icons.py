@@ -15,7 +15,11 @@ assets = Path(__file__).parent.parent / "src" / "ytdownloader" / "assets"
 
 MARK = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 13 13"><path fill="none"
 stroke="{}" stroke-width="{}" d="{}"/></svg>"""
-MARKS = {"check": (2, "M2.5 6.5l3 3 5-6"), "arrow": (1.6, "M2 4.5l4.5 4.5 4.5-4.5")}
+MARKS = {
+    "check": (2, "M2.5 6.5l3 3 5-6"),
+    "arrow": (1.6, "M2 4.5l4.5 4.5 4.5-4.5"),
+    "up": (1.6, "M2 8.5l4.5-4.5 4.5 4.5"),
+}
 
 
 def draw(size: int, svg: bytes) -> Image.Image:

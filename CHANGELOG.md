@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0
+
+- New design without frames: a larger picture, clearer text and the same letters on every computer.
+- Dark by default, whatever the system uses.
+- Any color for the window, picked with the mouse in *Settings*. Texts adapt to stay readable.
+- On Windows 11, the title bar takes the color of the window.
+
 ## 1.5.0
 
 - The app updates itself: one button downloads the new version, installs it and opens it again.

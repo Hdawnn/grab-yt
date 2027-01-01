@@ -553,7 +553,7 @@ def test_details_are_back_after_a_restart(qtbot, window, reopen):
     window.queue.add(Job(media, DownloadOptions(), Path(window.settings.destination)))
     row = reopen()._rows.popitem()[1]
     assert row.job.media == media
-    assert row.source.full_text().startswith("Channel  ·  ")
+    assert row.source.full_text().startswith("Channel    ")
     assert row.picture._badge == "1:15"
 
 
@@ -710,16 +710,16 @@ def test_qualities_follow_the_video(qtbot, window):
     assert "Up to 4320p" in qualities(window)
     choose_quality(window, 480)
     window._receive(watch("typical0000"))
-    qtbot.waitUntil(lambda: "2160p  ·  ~499 MB" in qualities(window), timeout=8000)
+    qtbot.waitUntil(lambda: "2160p, ~499 MB" in qualities(window), timeout=8000)
     assert len(qualities(window)) == 7
-    assert qualities(window)[0] == "Best  ·  ~499 MB"
-    assert window.options.quality.currentText() == "360p  ·  ~13 MB"  # there is no 480p
+    assert qualities(window)[0] == "Best, ~499 MB"
+    assert window.options.quality.currentText() == "360p, ~13 MB"  # there is no 480p
     assert window.options.options().quality == 360
     window.options.clip.setChecked(True)
     assert "2160p" in qualities(window)  # the size of a clip cannot be known
     window.options.clip.setChecked(False)
     window.options.set_kind(Kind.AUDIO)
-    assert "320 kbps  ·  ~7.6 MB" in qualities(window)
+    assert "320 kbps, ~7.6 MB" in qualities(window)
     window.options.set_kind(Kind.VIDEO)
     window.url.clear()
     window._start_prefetch()
@@ -824,3 +824,23 @@ def test_nothing_is_looked_up_from_source_or_without_news(qtbot, window, release
     window.updater.check()
     qtbot.waitUntil(lambda: not window.updater._busy)
     assert window.update_button.isHidden()
+
+
+@pytest.mark.parametrize("width", [820, 940, 1400])
+def test_options_are_never_cut(window, width):
+    window.show()
+    window.resize(width, 700)
+    QApplication.processEvents()
+    assert window.width() == width
+    assert window.options.width() >= window.options.minimumSizeHint().width()
+    assert 240 <= window.preview.picture.width() <= 330
+
+
+def test_color_is_saved_with_the_settings(qtbot, window, monkeypatch):
+    def choose(dialog):
+        dialog._on_color_picked("#1d3a31")
+        dialog.accept()
+
+    monkeypatch.setattr(SettingsDialog, "exec", choose)
+    window._open_settings()
+    assert Settings.load(window._settings_path).color == "#1d3a31"

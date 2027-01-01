@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 from .jsonfile import read_json, write_json
 
 BROWSERS = ("firefox", "chrome", "chromium", "edge", "brave", "opera", "vivaldi")
+DEFAULT_COLOR = "#0b0b0c"
 
 
 @dataclass
@@ -31,6 +33,7 @@ class Settings:
     detailed_names: bool = False
     notify: bool = True
     detect_links: bool = True
+    color: str = DEFAULT_COLOR  # of the window; the others are derived from it
 
     @classmethod
     def load(cls, path: Path) -> Settings:
@@ -42,6 +45,8 @@ class Settings:
                 setattr(settings, item.name, data[item.name])
         settings.parallel_downloads = min(max(settings.parallel_downloads, 1), 8)
         settings.rate_limit_kib = max(settings.rate_limit_kib, 0)
+        if not re.fullmatch("#[0-9a-fA-F]{6}", settings.color):
+            settings.color = DEFAULT_COLOR
         return settings
 
     def save(self, path: Path) -> None:

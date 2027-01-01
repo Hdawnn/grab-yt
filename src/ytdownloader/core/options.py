@@ -38,6 +38,7 @@ Clip = tuple[float, float | None]
 
 # Containers in which yt-dlp can embed a thumbnail.
 _THUMBNAIL_CONTAINERS = {"mp4", "mkv", "mp3", "m4a", "opus", "flac", "original"}
+GAP = "    "  # between details shown on one line
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,7 @@ class DownloadOptions:
             parts.append(f"{self.quality}{'p' if self.kind is Kind.VIDEO else ' kbps'}")
         if self.clip:
             parts.append(clip_label(self.clip))
-        return "  ·  ".join(parts)
+        return GAP.join(parts)
 
 
 @dataclass(frozen=True)

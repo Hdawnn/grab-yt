@@ -15,7 +15,7 @@ from ytdownloader import APP_NAME, __version__
 from ytdownloader.core.engine import Engine
 from ytdownloader.core.settings import Settings
 from ytdownloader.ui.main_window import MainWindow
-from ytdownloader.ui.theme import apply_theme
+from ytdownloader.ui.theme import load_fonts
 
 
 def main() -> int:
@@ -26,13 +26,13 @@ def main() -> int:
     app.setApplicationVersion(__version__)
     app.setDesktopFileName("ytdownloader")
     app.setWindowIcon(QIcon(str(assets / "icon.ico")))
-    apply_theme(app)
 
     location = QStandardPaths.StandardLocation
     settings_path = Path(QStandardPaths.writableLocation(location.AppConfigLocation))
     settings_path /= "settings.json"
     data = Path(QStandardPaths.writableLocation(location.AppLocalDataLocation))
     settings = Settings.load(settings_path)
+    load_fonts(app)
     engine = Engine(data / "tools", settings.nightly_engine)
     if "--self-test" in sys.argv:  # checks the packaged executable in CI
         return _self_test(engine)

@@ -34,6 +34,7 @@ from ..core.formats import audio_size, resolutions, video_size
 from ..core.media import Collection, Media, format_duration, format_estimate, format_size
 from ..core.options import (
     AUDIO_FORMATS,
+    GAP,
     MP3_BITRATES,
     VIDEO_FORMATS,
     VIDEO_HEIGHTS,
@@ -46,6 +47,7 @@ from .downloads import ACTIVE, Job, State
 from .thumbnails import Thumbnail, ThumbnailLoader, draw_thumbnail
 
 _LIST_THUMBNAIL = QSize(112, 63)
+_PREVIEW_WIDTHS = 240, 330  # smallest and largest
 
 
 def label(text: str = "", name: str = "") -> QLabel:
@@ -54,6 +56,15 @@ def label(text: str = "", name: str = "") -> QLabel:
     if name:
         widget.setObjectName(name)
     return widget
+
+
+def text_button(text: str, name: str = "flat") -> QPushButton:
+    """A button without a frame; its text is aligned with the edge on its right."""
+    button = QPushButton(text)
+    button.setObjectName(name)
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    button.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # a click leaves no focus mark
+    return button
 
 
 class ElidedLabel(QLabel):
@@ -106,18 +117,17 @@ class ElidedLabel(QLabel):
 
 
 def join(*parts: str) -> str:
-    return "  ·  ".join(part for part in parts if part)
+    return GAP.join(part for part in parts if part)
 
 
 class PreviewPanel(QWidget):
     """Shows the video behind the link, before it is downloaded."""
 
-    def __init__(self, loader: ThumbnailLoader) -> None:
-        super().__init__()
-        self.picture = Thumbnail(loader, 272)
+    def __init__(self, loader: ThumbnailLoader, parent: QWidget) -> None:
+        super().__init__(parent)  # from the start, as its height depends on the style
+        self.picture = Thumbnail(loader, _PREVIEW_WIDTHS[1])
         self.title = ElidedLabel(name="video", lines=2)
         self.author = ElidedLabel(name="muted")
-        self.setFixedWidth(self.picture.width())
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
@@ -129,8 +139,15 @@ class PreviewPanel(QWidget):
         # Room for two lines from the start, so that the window never moves.
         self.title.ensurePolished()
         self.title.setText("\n")
-        self.setFixedHeight(layout.sizeHint().height())
+        self._text_height = layout.sizeHint().height() - self.picture.height()
+        self.fit(_PREVIEW_WIDTHS[1])
         self.clear()
+
+    def fit(self, width: int) -> None:
+        """Use the width left by the options, within reason."""
+        smallest, largest = _PREVIEW_WIDTHS
+        self.picture.set_width(min(max(width, smallest), largest))
+        self.setFixedSize(self.picture.width(), self.picture.height() + self._text_height)
 
     def clear(self) -> None:
         self._show("No video yet", "Paste a link to see it here")
@@ -183,13 +200,12 @@ class CollectionView(QFrame):
 
     def __init__(self, loader: ThumbnailLoader) -> None:
         super().__init__()
-        self.setObjectName("card")
         self.title = ElidedLabel(name="title")
-        self.load_all = QPushButton("Load all videos")
+        self.load_all = text_button("Load all videos")
         self.load_all.clicked.connect(self.load_all_requested)
-        self._toggle = QPushButton()
+        self._toggle = text_button("")
         self._toggle.clicked.connect(self._toggle_all)
-        close = QPushButton("Close")
+        close = text_button("Close")
         close.clicked.connect(self.closed)
         self.download = QPushButton()
         self.download.setObjectName("primary")
@@ -203,10 +219,14 @@ class CollectionView(QFrame):
         loader.loaded.connect(self.list.viewport().update)
         self.list.itemChanged.connect(self._refresh)
         header = QHBoxLayout()
+        header.setSpacing(0)
         header.addWidget(self.title, 1)
-        for button in (self.load_all, self._toggle, close, self.download):
+        for button in (self.load_all, self._toggle, close):
             header.addWidget(button)
+        header.addSpacing(18)
+        header.addWidget(self.download)
         layout = QVBoxLayout(self)
+        layout.setSpacing(10)
         layout.addLayout(header)
         layout.addWidget(self.list, 1)
         self.setMinimumHeight(190)
@@ -264,6 +284,7 @@ class OptionsPanel(QWidget):
         self._audio = QPushButton("Music / audio")
         group = QButtonGroup(self)
         for button in (self._video, self._audio):
+            button.setObjectName("tab")
             button.setCheckable(True)
             group.addButton(button)
         (self._audio if settings.kind == Kind.AUDIO else self._video).setChecked(True)
@@ -271,8 +292,6 @@ class OptionsPanel(QWidget):
         self.format.setAccessibleName("Format")
         self.quality = QComboBox()
         self.quality.setAccessibleName("Quality")
-        self._hint = label(name="muted")
-        self._hint.setWordWrap(True)
         self.metadata = QCheckBox("Metadata and thumbnail")
         self.metadata.setChecked(settings.embed_metadata)
         self.subtitles = QCheckBox("Subtitles")
@@ -300,10 +319,11 @@ class OptionsPanel(QWidget):
         clip.addStretch()
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        for row in (kinds, extras, clip):
-            row.setSpacing(10)
-        layout.setVerticalSpacing(9)
-        layout.setHorizontalSpacing(10)
+        kinds.setSpacing(22)
+        extras.setSpacing(14)
+        clip.setSpacing(10)
+        layout.setVerticalSpacing(16)
+        layout.setHorizontalSpacing(12)
         layout.setColumnStretch(1, 1)
         layout.setColumnStretch(3, 1)
         layout.addLayout(kinds, 0, 0, 1, 4)
@@ -311,9 +331,8 @@ class OptionsPanel(QWidget):
         layout.addWidget(self.format, 1, 1)
         layout.addWidget(label("Quality"), 1, 2)
         layout.addWidget(self.quality, 1, 3)
-        layout.addWidget(self._hint, 2, 0, 1, 4)
-        layout.addLayout(extras, 3, 0, 1, 4)
-        layout.addLayout(clip, 4, 0, 1, 4)
+        layout.addLayout(extras, 2, 0, 1, 4)
+        layout.addLayout(clip, 3, 0, 1, 4)
 
         self._video.toggled.connect(self._refill_formats)
         self.clip.toggled.connect(self._refill_formats)
@@ -346,7 +365,7 @@ class OptionsPanel(QWidget):
         field = QLineEdit()
         field.setPlaceholderText(placeholder)
         field.setAccessibleName(name)
-        field.setFixedWidth(90)
+        field.setFixedWidth(84)
         return field
 
     def options(self) -> DownloadOptions:
@@ -425,9 +444,10 @@ class OptionsPanel(QWidget):
             choices = [(f"{bitrate} kbps", bitrate) for bitrate in MP3_BITRATES]
         self.quality.clear()
         size = self._estimate(container, None)
-        self.quality.addItem(join("Best", size) if size else "Best available", None)
+        self.quality.addItem(f"Best, {size}" if size else "Best available", None)
         for text, value in choices:
-            self.quality.addItem(join(text, self._estimate(container, value)), value)
+            size = self._estimate(container, value)
+            self.quality.addItem(f"{text}, {size}" if size else text, value)
         if choices and wanted:
             # Same rule as yt-dlp: the largest one within the limit, or else the smallest.
             values = [value for _, value in choices]
@@ -446,7 +466,7 @@ class OptionsPanel(QWidget):
         hint = hints.get(container, "Copied without re-encoding when possible.")
         if self.clip.isChecked() and self.kind is Kind.VIDEO:
             hint = "Video clips are saved as MP4, the format that can be cut at the exact time."
-        self._hint.setText(hint)
+        self.format.setToolTip(hint)
 
     def _estimate(self, container: str, quality: int | None) -> str:
         """Size of the file, when the site tells enough; a clip cannot be predicted."""
@@ -467,13 +487,13 @@ class JobRow(QFrame):
 
     def __init__(self, job: Job, loader: ThumbnailLoader) -> None:
         super().__init__()
-        self.setObjectName("card")
+        self.setObjectName("row")
         self.job = job
-        self.picture = Thumbnail(loader, 128)
+        self.picture = Thumbnail(loader, 110)
         self.picture.clicked.connect(self._open_file)
         self.title = ElidedLabel(name="heading")
-        self.source = ElidedLabel(name="muted")
-        self.status = ElidedLabel(name="muted")
+        self.source = ElidedLabel(name="detail")
+        self.status = ElidedLabel(name="detail")
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
         self.bar.setTextVisible(False)
@@ -484,19 +504,22 @@ class JobRow(QFrame):
         self.folder = self._button("Folder", self._open_folder)
         self.remove = self._button("Remove", lambda: self.remove_requested.emit(job))
         text = QVBoxLayout()
-        text.setSpacing(4)
+        text.setSpacing(2)
         text.addStretch()
         for widget in (self.title, self.source, self.status, self.bar):
             text.addWidget(widget)
+        text.insertSpacing(text.count() - 1, 5)
         text.addStretch()
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 8, 12, 8)
-        layout.setSpacing(8)
+        layout.setContentsMargins(0, 9, 0, 9)
+        layout.setSpacing(0)
         layout.addWidget(self.picture)
-        layout.addSpacing(4)
+        layout.addSpacing(16)
         layout.addLayout(text, 1)
         for button in self._buttons():
             layout.addWidget(button)
+        for button in (self.details, self.folder, self.remove):
+            button.setObjectName("quiet")
         job.changed.connect(self.refresh)
         self.refresh()
 
@@ -505,7 +528,7 @@ class JobRow(QFrame):
 
     @staticmethod
     def _button(text: str, action) -> QPushButton:
-        button = QPushButton(text)
+        button = text_button(text)
         button.clicked.connect(action)
         return button
 
@@ -524,7 +547,8 @@ class JobRow(QFrame):
         self.remove.setVisible(state not in ACTIVE)
         self.bar.setVisible(state in (State.RUNNING, State.CANCELLED))
         self.bar.setValue(round(job.tracker.fraction * 1000))
-        name = "error" if state is State.FAILED else "muted"
+        names = {State.FAILED: "error", State.RUNNING: "status"}
+        name = names.get(state, "detail")
         if self.status.objectName() != name:
             self.status.setObjectName(name)
             self.status.style().polish(self.status)

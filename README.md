@@ -17,10 +17,7 @@ A fast, clean desktop app for Windows and Linux.
 
 <br>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
-  <img src="docs/screenshot-light.png" width="760" alt="The grab-yt window with a video ready to download and four others in the queue">
-</picture>
+<img src="docs/screenshot.png" width="760" alt="The grab-yt window with a video ready to download and four others in the queue">
 
 </div>
 
@@ -29,6 +26,7 @@ A fast, clean desktop app for Windows and Linux.
 | Feature | What you get |
 | --- | --- |
 | **Visual** | The thumbnail, channel and duration of each video, from the link to the finished file |
+| **Your color** | Dark by default, or any color you pick with the mouse |
 | **Direct download** | Copy a link, open the app: the video is there. No analysis step. |
 | **Video** | MP4, MKV or WebM, up to 8K, with the size of the file before you download |
 | **Music** | MP3, M4A, Opus, FLAC, WAV or the original track |
@@ -84,6 +82,13 @@ installs it and opens the app again. Settings and unfinished downloads are kept.
 2. **Choose** video or music, a format and a quality.
 3. **Press Download.**
 
+### Changing the color
+
+Open *Settings*, press the **Color** button and move the handle: the window follows at once. Texts
+adapt to stay readable on any color. *Back to dark* restores the original look.
+
+<img src="docs/colors.png" width="440" alt="The color picker: a square of shades above a bar of hues">
+
 ### Which format?
 
 | Goal | Choice |
@@ -130,4 +135,4 @@ The [development guide](docs/DEVELOPMENT.md) explains how to run, test and build
 
 ## License
 
-[MIT](LICENSE). yt-dlp, ffmpeg, Deno and Qt keep their own licenses.
+[MIT](LICENSE). yt-dlp, ffmpeg, Deno, Qt and the Inter typeface keep their own licenses.

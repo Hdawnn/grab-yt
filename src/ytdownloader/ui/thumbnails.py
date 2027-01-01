@@ -12,6 +12,7 @@ from collections import OrderedDict
 from PySide6.QtCore import QBuffer, QByteArray, QObject, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QFont,
     QImage,
     QImageReader,
     QPainter,
@@ -28,7 +29,7 @@ _MAX_BYTES = 8 << 20
 _MAX_SIZE = QSize(640, 640)
 _KEPT = 200
 _RETRY_AFTER = 60.0
-_RADIUS = 5
+_RADIUS = 4
 
 
 def fetch(url: str) -> QImage:
@@ -116,8 +117,11 @@ class Thumbnail(QWidget):
         self._urls: tuple[str, ...] = ()
         self._badge = ""
         self._playable = False
-        self.setFixedSize(width, width * 9 // 16)
+        self.set_width(width)
         loader.loaded.connect(self._on_loaded)
+
+    def set_width(self, width: int) -> None:
+        self.setFixedSize(width, width * 9 // 16)
 
     def show_picture(self, *urls: str, badge: str = "") -> None:
         """Show the first address that works, in order of preference."""
@@ -210,10 +214,25 @@ def _logo() -> QPainterPath:
     return path
 
 
+class Logo(QWidget):
+    """The disc, in the color of the text."""
+
+    def __init__(self, size: int) -> None:
+        super().__init__()
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(self.width() / 200, self.height() / 200)
+        painter.translate(-28, -28)
+        painter.fillPath(_logo(), self.palette().color(QPalette.ColorRole.WindowText))
+
+
 def _draw_badge(painter: QPainter, area: QRectF, text: str) -> None:
     font = painter.font()
     font.setPixelSize(11)
-    font.setBold(True)
+    font.setWeight(QFont.Weight.DemiBold)
     painter.setFont(font)
     width = painter.fontMetrics().horizontalAdvance(text) + 8
     badge = QRectF(area.right() - width - 5, area.bottom() - 22, width, 17)

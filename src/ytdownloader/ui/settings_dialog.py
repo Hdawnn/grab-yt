@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -20,19 +20,32 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..core.settings import BROWSERS, Settings
+from ..core.settings import BROWSERS, DEFAULT_COLOR, Settings
+from .color_picker import ColorPicker
+from .theme import paint_title_bar
 from .widgets import label
 
 
 class SettingsDialog(QDialog):
     update_requested = Signal()
+    color_changed = Signal(str)  # shown at once, and put back if the dialog is cancelled
 
     def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Settings")
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(580)
         self._settings = settings
 
+        self.color = QPushButton()
+        self.color.setAccessibleName("Window color")
+        self.color.setIconSize(QSize(18, 18))
+        self.color.clicked.connect(self._pick_color)
+        self._color = settings.color
+        self._show_color()
+        self._repaint = QTimer(self)  # the handle moves faster than the windows can follow
+        self._repaint.setSingleShot(True)
+        self._repaint.setInterval(30)
+        self._repaint.timeout.connect(lambda: self.color_changed.emit(self._color))
         self.parallel = QSpinBox()
         self.parallel.setRange(1, 8)
         self.parallel.setValue(settings.parallel_downloads)
@@ -63,6 +76,7 @@ class SettingsDialog(QDialog):
         browse = QPushButton("Browse…")
         browse.clicked.connect(self._browse)
         cookies_row = QHBoxLayout()
+        cookies_row.setSpacing(8)
         cookies_row.addWidget(self.cookies, 1)
         cookies_row.addWidget(browse)
         self.nightly = QCheckBox("Daily yt-dlp builds (faster YouTube fixes)")
@@ -71,6 +85,10 @@ class SettingsDialog(QDialog):
         update.clicked.connect(self._update)
 
         form = QFormLayout()
+        form.setHorizontalSpacing(20)
+        form.setVerticalSpacing(8)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignVCenter)
+        form.addRow("Color", _on_the_left(self.color))
         form.addRow("Parallel downloads", self.parallel)
         form.addRow("Speed limit", self.rate)
         form.addRow("", self.detailed_names)
@@ -80,9 +98,10 @@ class SettingsDialog(QDialog):
         form.addRow("", self.auto_subtitles)
         form.addRow("Browser cookies", self.browser)
         form.addRow("Cookies file", cookies_row)
-        form.addRow("", self._note())
+        self._about_cookies = self._note()
+        form.addRow("", self._about_cookies)
         form.addRow("Engine", self.nightly)
-        form.addRow("", update)
+        form.addRow("", _on_the_left(update))
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
         )
@@ -95,9 +114,51 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 18)
+        layout.setSpacing(16)
         layout.addLayout(form)
-        layout.addWidget(label(f"Version {__version__}", "muted"))
-        layout.addWidget(buttons)
+        bottom = QHBoxLayout()
+        bottom.addWidget(label(f"Version {__version__}", "muted"), 1)
+        bottom.addWidget(buttons)
+        layout.addLayout(bottom)
+
+    def _pick_color(self) -> None:
+        picker = ColorPicker(self._color, DEFAULT_COLOR, self)
+        picker.picked.connect(self._on_color_picked)
+        picker.adjustSize()
+        picker.move(self.color.mapToGlobal(self.color.rect().bottomLeft() + QPoint(0, 6)))
+        picker.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        picker.show()
+        picker.shades.setFocus()
+
+    def _on_color_picked(self, color: str) -> None:
+        self._color = color
+        self._show_color()
+        if not self._repaint.isActive():
+            self._repaint.start()
+
+    def _show_color(self) -> None:
+        swatch = QPixmap(54, 54)
+        swatch.fill(QColor(0, 0, 0, 0))
+        painter = QPainter(swatch)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(128, 128, 128), 3))
+        painter.setBrush(QColor(self._color))
+        painter.drawEllipse(3, 3, 48, 48)
+        painter.end()
+        self.color.setIcon(QIcon(swatch))
+        self.color.setText(f" {self._color.upper()}")
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        note = self._about_cookies  # a form gives wrapped text less height than it needs
+        note.setMinimumHeight(note.heightForWidth(note.width()))
+        paint_title_bar(self)
+
+    def done(self, result: int) -> None:
+        self._repaint.stop()
+        self.color_changed.emit(self._settings.color)
+        super().done(result)
 
     @staticmethod
     def _note() -> QWidget:
@@ -111,6 +172,7 @@ class SettingsDialog(QDialog):
         return note
 
     def accept(self) -> None:
+        self._settings.color = self._color
         self._settings.parallel_downloads = self.parallel.value()
         self._settings.rate_limit_kib = self.rate.value()
         self._settings.detailed_names = self.detailed_names.isChecked()
@@ -131,3 +193,11 @@ class SettingsDialog(QDialog):
         path, _ = QFileDialog.getOpenFileName(self, "Cookies file", "", "Cookies (*.txt)")
         if path:
             self.cookies.setText(path)
+
+
+def _on_the_left(button: QPushButton) -> QHBoxLayout:
+    """Keep the button as wide as its text."""
+    row = QHBoxLayout()
+    row.addWidget(button)
+    row.addStretch()
+    return row
