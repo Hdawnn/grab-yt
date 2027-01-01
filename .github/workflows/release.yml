@@ -58,11 +58,15 @@ jobs:
 
       - name: Upgrade from the former name, run, uninstall (Windows)
         if: runner.os == 'Windows'
+        timeout-minutes: 8
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           function Invoke-Checked($file, $arguments) {
-            $process = Start-Process $file $arguments -Wait -PassThru
+            # Without -Wait, which also waits for Explorer when the installer restarts it.
+            $process = Start-Process $file $arguments -PassThru
+            $null = $process.Handle  # keeps the exit code available
+            if (-not $process.WaitForExit(180000)) { throw "$file did not end" }
             if ($process.ExitCode -ne 0) { throw "$file exited with $($process.ExitCode)" }
           }
           $setup = "grab-yt-windows-x64-setup.exe"
@@ -105,7 +109,9 @@ jobs:
           Stop-Process $window
           $window.WaitForExit()
           packaging\check_update.ps1 -App $app -Setup "dist\$setup"
-          Invoke-Checked "$app\unins000.exe" $silent
+          # The uninstaller goes on in a second process, which -Wait follows.
+          Start-Process "$app\unins000.exe" $silent -Wait
+          if (Test-Path "$app\ytdownloader.exe") { throw "Not uninstalled" }
           if ((Get-Content $settings -Raw) -notmatch '"parallel_downloads": 5') {
             throw "The settings were lost"
           }
