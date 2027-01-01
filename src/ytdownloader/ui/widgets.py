@@ -424,7 +424,9 @@ class OptionsPanel(QWidget):
         elif container == "mp3":
             choices = [(f"{bitrate} kbps", bitrate) for bitrate in MP3_BITRATES]
         self.quality.clear()
-        for text, value in [("Best available", None), *choices]:
+        size = self._estimate(container, None)
+        self.quality.addItem(join("Best", size) if size else "Best available", None)
+        for text, value in choices:
             self.quality.addItem(join(text, self._estimate(container, value)), value)
         if choices and wanted:
             # Same rule as yt-dlp: the largest one within the limit, or else the smallest.

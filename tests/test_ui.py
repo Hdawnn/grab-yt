@@ -712,6 +712,7 @@ def test_qualities_follow_the_video(qtbot, window):
     window._receive(watch("typical0000"))
     qtbot.waitUntil(lambda: "2160p  ·  ~499 MB" in qualities(window), timeout=8000)
     assert len(qualities(window)) == 7
+    assert qualities(window)[0] == "Best  ·  ~499 MB"
     assert window.options.quality.currentText() == "360p  ·  ~13 MB"  # there is no 480p
     assert window.options.options().quality == 360
     window.options.clip.setChecked(True)
