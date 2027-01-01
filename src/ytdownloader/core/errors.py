@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import re
 
+_REFUSED = (
+    "The site refused this download, even with up-to-date tools. Daily yt-dlp builds, in Settings, "
+    "get fixes sooner."
+)
 _RULES: tuple[tuple[str, str], ...] = (
     (
         r"not a bot|HTTP Error 429|Too Many Requests",
@@ -44,10 +48,17 @@ _RULES: tuple[tuple[str, str], ...] = (
         "Connection failed: check your Internet access.",
     ),
     (
-        r"Requested format is not available|nsig|signature extraction|HTTP Error 403",
-        "YouTube refused the stream. Update the tools in Settings, then try again.",
+        # yt-dlp asks for its latest version when a site answers in a way it does not know.
+        r"Requested format is not available|nsig|signature extraction|HTTP Error 403"
+        r"|needs to be reloaded|on the latest version",
+        _REFUSED,
     ),
 )
+
+
+def may_be_outdated(raw: str) -> bool:
+    """Tell whether a newer yt-dlp could make this failure go away."""
+    return explain(raw) == _REFUSED
 
 
 def explain(raw: str) -> str:

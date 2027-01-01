@@ -27,12 +27,13 @@ A fast, clean desktop app for Windows and Linux.
 | Feature | What you get |
 | --- | --- |
 | **Visual** | The thumbnail, channel and duration of each video, from the link to the finished file |
-| **Direct download** | No analysis step. Details are fetched while you choose a format. |
-| **Video** | MP4, MKV or WebM, up to 8K when the source offers it |
+| **Direct download** | Copy a link, open the app: the video is there. No analysis step. |
+| **Video** | MP4, MKV or WebM, up to 8K, with the size of the file before you download |
 | **Music** | MP3, M4A, Opus, FLAC, WAV or the original track |
 | **In bulk** | Playlists, channels, search results, or several links pasted at once |
 | **Clips** | Only the part you need, for example from 1:20 to 3:45 |
 | **Reliable queue** | Parallel downloads that survive closing the app, then resume |
+| **Always up to date** | New versions install in one click, and the engine repairs itself |
 | **Extras** | Thumbnail, metadata, chapters, subtitles, sponsored-segment removal |
 
 It works with YouTube, YouTube Music and the
@@ -67,13 +68,17 @@ Linux is reused.
 
 ### Updating
 
-Close the app and install the new version over the old one. Settings and unfinished downloads are
-kept, so **do not uninstall first**. *Settings* shows the version you have. The download engine,
-yt-dlp, updates by itself.
+When a new version exists, an **Update** button appears next to *Settings*. It downloads the version,
+installs it and opens the app again. Settings and unfinished downloads are kept.
+
+- **Before 1.5.0**, there is no such button: close the app and install the new version over the old
+  one. Do not uninstall first.
+- **Portable ZIP**: the button opens the download page.
+- The download engine, yt-dlp, updates by itself.
 
 ## Usage
 
-1. **Paste** a link, or type words to search YouTube.
+1. **Copy** a YouTube link and open grab-yt, paste any other link, or type words to search YouTube.
 2. **Choose** video or music, a format and a quality.
 3. **Press Download.**
 
@@ -91,7 +96,9 @@ without restoring any detail.
 
 ### Good to know
 
-- When a resolution does not exist, the closest lower one is used.
+- When a resolution does not exist, the closest lower one is used. Sizes are estimates.
+- Only YouTube links are picked up from the clipboard, and nothing else in it is used. This can be
+  turned off in *Settings*.
 - Files are named after the video. If the name is taken, a number is added: `Title (2).mp4`.
 - A download is skipped when its file is already there.
 - Video clips are saved as MP4, without chapters, subtitles or sponsor removal.
@@ -101,7 +108,7 @@ without restoring any detail.
 | Message | Solution |
 | --- | --- |
 | YouTube is limiting your connection | Wait, or pick a browser in *Settings > Browser cookies* |
-| YouTube refused the stream | *Settings > Update tools*, then try the daily builds |
+| The site refused this download | Turn on the daily yt-dlp builds in *Settings*, then try again |
 | Cookies could not be read (Windows) | Use Firefox: Chrome and Edge encrypt their cookies |
 
 **What cannot be downloaded:** DRM-protected content such as rented films, and live streams until

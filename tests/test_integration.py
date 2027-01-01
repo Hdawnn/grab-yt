@@ -17,9 +17,11 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QObject
 
+from youtube_formats import INFO
 from ytdownloader.core.engine import Engine
+from ytdownloader.core.formats import audio_size, read_tracks, resolutions, video_size
 from ytdownloader.core.media import Media
-from ytdownloader.core.options import DownloadOptions, Kind, NetworkOptions
+from ytdownloader.core.options import DownloadOptions, Kind, NetworkOptions, format_args
 from ytdownloader.ui.downloads import Job, State
 from ytdownloader.ui.process import Lookup
 
@@ -230,3 +232,34 @@ def test_real_audio_clip_and_clip_beyond_the_end(qtbot, paths, long_video, tmp_p
     job.discard_partial_files()
     (file,) = tmp_path.iterdir()
     assert float(probe(paths, file, "format=duration")) == pytest.approx(10, abs=0.2)
+
+
+@pytest.mark.parametrize("container", ["mp4", "mkv", "webm"])
+def test_predicted_size_matches_the_real_choice(paths, tmp_path, container):
+    """Ask the real yt-dlp what it would pick, for every quality offered."""
+    info = tmp_path / "info.json"
+    info.write_text(json.dumps(INFO))
+    tracks = read_tracks(INFO["formats"])
+    sizes = {f["format_id"]: f.get("filesize", 0) for f in INFO["formats"]}
+    running = {}
+    for quality in (None, *resolutions(tracks, container)):
+        command = [*paths.base_command(), *format_args(DownloadOptions(V, container, quality))]
+        command += ["--simulate", "--print", "%(format_id)s", "--load-info-json", str(info)]
+        running[quality] = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+    for quality, process in running.items():
+        chosen = process.communicate(timeout=60)[0].strip()
+        expected = sum(sizes[number] for number in chosen.split("+"))
+        assert expected, chosen
+        assert video_size(tracks, container, quality) == expected, (quality, chosen)
+
+
+def test_predicted_audio_matches_the_real_choice(paths, tmp_path):
+    info = tmp_path / "info.json"
+    info.write_text(json.dumps(INFO))
+    tracks = read_tracks(INFO["formats"])
+    sizes = {f["format_id"]: f.get("filesize", 0) for f in INFO["formats"]}
+    for container in ("m4a", "opus", "original"):
+        command = [*paths.base_command(), *format_args(DownloadOptions(A, container))]
+        command += ["--simulate", "--print", "%(format_id)s", "--load-info-json", str(info)]
+        answer = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+        assert audio_size(tracks, container, None, INFO["duration"]) == sizes[answer.strip()]

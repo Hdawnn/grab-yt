@@ -30,7 +30,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.engine import child_environment
-from ..core.media import Collection, Media, format_duration, format_size
+from ..core.formats import audio_size, resolutions, video_size
+from ..core.media import Collection, Media, format_duration, format_estimate, format_size
 from ..core.options import (
     AUDIO_FORMATS,
     MP3_BITRATES,
@@ -258,6 +259,7 @@ class OptionsPanel(QWidget):
     def __init__(self, settings: Settings) -> None:
         super().__init__()
         self._settings = settings
+        self._media = Media("", "")  # the video these options will apply to, once known
         self._video = QPushButton("Video")
         self._audio = QPushButton("Music / audio")
         group = QButtonGroup(self)
@@ -316,6 +318,7 @@ class OptionsPanel(QWidget):
         self._video.toggled.connect(self._refill_formats)
         self.clip.toggled.connect(self._refill_formats)
         self.format.currentIndexChanged.connect(self._on_format_chosen)
+        self.quality.activated.connect(self._on_quality_chosen)
         self._refill_formats()
 
     @property
@@ -324,6 +327,13 @@ class OptionsPanel(QWidget):
 
     def set_kind(self, kind: Kind) -> None:
         (self._video if kind is Kind.VIDEO else self._audio).setChecked(True)
+
+    def set_media(self, media: Media | None) -> None:
+        """Offer what this video really has; None when that is unknown."""
+        media = media or Media("", "")
+        if media != self._media:
+            self._media = media
+            self._refill_qualities()
 
     def reset_clip(self) -> None:
         """A clip belongs to one video: it must not shorten the next one."""
@@ -374,6 +384,16 @@ class OptionsPanel(QWidget):
             self._settings.audio_format = self.format.currentData()
         self._refill_qualities()
 
+    def _on_quality_chosen(self) -> None:
+        # Only a choice made by the user is remembered, not what the current video limits it to.
+        value = self.quality.currentData() or 0
+        if self.kind is Kind.VIDEO:
+            # An ultra-wide 1080p video is 804 pixels high: remember what is meant by it.
+            usual = (height for height in reversed(VIDEO_HEIGHTS) if height >= value)
+            self._settings.video_quality = next(usual, value) if value else 0
+        elif self.format.currentData() == "mp3":
+            self._settings.audio_quality = value
+
     def _refill_formats(self) -> None:
         video = self.kind is Kind.VIDEO
         clip = self.clip.isChecked()
@@ -396,16 +416,21 @@ class OptionsPanel(QWidget):
 
     def _refill_qualities(self) -> None:
         container = self.format.currentData()
-        previous = self.quality.currentText()
-        self.quality.clear()
-        self.quality.addItem("Best available", None)
+        choices, wanted = [], self._settings.audio_quality
         if self.kind is Kind.VIDEO:
-            for height in VIDEO_HEIGHTS:
-                self.quality.addItem(f"Up to {height}p", height)
+            known = resolutions(self._media.tracks, container)
+            choices = [(f"{h}p" if known else f"Up to {h}p", h) for h in known or VIDEO_HEIGHTS]
+            wanted = self._settings.video_quality
         elif container == "mp3":
-            for bitrate in MP3_BITRATES:
-                self.quality.addItem(f"{bitrate} kbps", bitrate)
-        self.quality.setCurrentIndex(max(self.quality.findText(previous), 0))
+            choices = [(f"{bitrate} kbps", bitrate) for bitrate in MP3_BITRATES]
+        self.quality.clear()
+        for text, value in [("Best available", None), *choices]:
+            self.quality.addItem(join(text, self._estimate(container, value)), value)
+        if choices and wanted:
+            # Same rule as yt-dlp: the largest one within the limit, or else the smallest.
+            values = [value for _, value in choices]
+            closest = next((value for value in values if value <= wanted), values[-1])
+            self.quality.setCurrentIndex(self.quality.findData(closest))
         self.quality.setEnabled(self.quality.count() > 1)
         hints = {
             "mp4": "H.264 up to 1080p, plays everywhere. Above that, YouTube uses VP9 or AV1.",
@@ -420,6 +445,15 @@ class OptionsPanel(QWidget):
         if self.clip.isChecked() and self.kind is Kind.VIDEO:
             hint = "Video clips are saved as MP4, the format that can be cut at the exact time."
         self._hint.setText(hint)
+
+    def _estimate(self, container: str, quality: int | None) -> str:
+        """Size of the file, when the site tells enough; a clip cannot be predicted."""
+        tracks = self._media.tracks
+        if self.clip.isChecked() or not tracks:
+            return ""
+        if self.kind is Kind.VIDEO:
+            return format_estimate(video_size(tracks, container, quality))
+        return format_estimate(audio_size(tracks, container, quality, self._media.duration))
 
 
 class JobRow(QFrame):
@@ -482,7 +516,7 @@ class JobRow(QFrame):
         self.cancel.setVisible(state in ACTIVE)
         self.retry.setVisible(state in (State.FAILED, State.CANCELLED))
         self.retry.setText("Try again" if state is State.FAILED else "Resume")
-        self.details.setVisible(state is State.FAILED or bool(job.message))
+        self.details.setVisible(state not in ACTIVE and bool(job.message))
         self.open.setVisible(state is State.DONE)
         self.folder.setVisible(state is State.DONE)
         self.remove.setVisible(state not in ACTIVE)
@@ -497,7 +531,7 @@ class JobRow(QFrame):
     def _status_text(self) -> str:
         job, tracker = self.job, self.job.tracker
         if job.state is State.QUEUED:
-            return "Waiting"
+            return job.message or "Waiting"
         if job.state is State.CANCELLED:
             return f"Cancelled at {tracker.fraction:.0%}"
         if job.state is State.FAILED:

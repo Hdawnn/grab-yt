@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 
@@ -43,6 +44,7 @@ def main() -> int:
         QMessageBox.information(None, APP_NAME, f"{APP_NAME} is already open.")
         return 0
     engine.remove_stale()
+    shutil.rmtree(data / "updates", ignore_errors=True)  # left by the previous update
     window = MainWindow(settings, settings_path, engine)
     window.show()
     return app.exec()

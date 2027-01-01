@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtGui import (
+    QDesktopServices,
+    QDragEnterEvent,
+    QDropEvent,
+    QGuiApplication,
+    QKeySequence,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -25,26 +34,32 @@ from PySide6.QtWidgets import (
 
 from .. import APP_NAME
 from ..core.engine import Engine
-from ..core.errors import explain
+from ..core.errors import explain, may_be_outdated
 from ..core.media import (
     CHANNEL_PREVIEW,
     Collection,
     Media,
     Query,
+    inserted_link,
+    is_youtube_link,
     parse_queries,
 )
 from ..core.options import DownloadOptions, NetworkOptions, safe_folder_name
 from ..core.settings import Settings
 from ..core.store import History, load_queue, save_queue
+from ..core.updates import RELEASES, install_update, updatable_file
 from .background import EngineInstaller
 from .downloads import DownloadQueue, Job, State
 from .notifier import Notifier, summary
 from .process import Lookup, lookup_command
 from .settings_dialog import SettingsDialog
 from .thumbnails import ThumbnailLoader
+from .updater import Updater
 from .widgets import CollectionView, ElidedLabel, JobRow, OptionsPanel, PreviewPanel, label
 
 _ROOM_FOR_BOTH = 700  # height needed to show a list above the queue
+_TOOLS_ARE_FRESH = 600  # seconds during which checking the tools again is pointless
+_UPDATE_CHECK = 24 * 3600 * 1000  # milliseconds
 
 
 class MainWindow(QMainWindow):
@@ -61,8 +76,12 @@ class MainWindow(QMainWindow):
         self._prefetch: Lookup | None = None  # a video, looked up as soon as its link appears
         self._listing: Lookup | None = None  # a playlist, channel or search the user asked for
         self._listing_query = Query("")
+        self._list_again: Callable[[], None] | None = None  # once the tools are updated
         self._collection: Collection | None = None
         self._rows: dict[Job, JobRow] = {}
+        self._offered_links: set[str] = set()  # copied links are picked up only once
+        self._picked_link = ""
+        self._updating = False
         self.thumbnails = ThumbnailLoader(self)
 
         self.queue = DownloadQueue(
@@ -76,6 +95,7 @@ class MainWindow(QMainWindow):
         self.queue.job_removed.connect(self._remove_row)
         self.queue.changed.connect(self._refresh_queue)
         self.queue.idle.connect(self._on_idle)
+        self.queue.tools_suspected.connect(self._repair_tools)
         self._queue_path = settings_path.with_name("queue.json")
         self._saving = QTimer(self)  # groups the many changes of a bulk action
         self._saving.setSingleShot(True)
@@ -87,6 +107,14 @@ class MainWindow(QMainWindow):
         self.installer.progress.connect(self._on_engine_progress)
         self.installer.finished.connect(self._on_engine_ready)
         self.installer.failed.connect(self._on_engine_failed)
+        self.updater = Updater(updatable_file(), engine.root.with_name("updates"), self)
+        self.updater.available.connect(self._offer_update)
+        self.updater.progress.connect(self._on_update_progress)
+        self.updater.ready.connect(self._on_update_ready)
+        self.updater.failed.connect(self._on_update_failed)
+        daily = QTimer(self)
+        daily.timeout.connect(self.updater.check)
+        daily.start(_UPDATE_CHECK)
         self._typing = QTimer(self)
         self._typing.setSingleShot(True)
         self._typing.setInterval(150)
@@ -95,6 +123,8 @@ class MainWindow(QMainWindow):
         self._build()
         self._restore_queue()
         self._prepare_engine()
+        self.updater.check()
+        QGuiApplication.clipboard().dataChanged.connect(self._pick_up_link)
 
     # --- Layout -----------------------------------------------------------------------------
 
@@ -106,6 +136,7 @@ class MainWindow(QMainWindow):
         self.url.setClearButtonEnabled(True)
         self.url.returnPressed.connect(self.submit)
         self.url.textChanged.connect(self._typing.start)
+        self.url.textEdited.connect(self._on_edited)
         paste = QPushButton("Paste")
         paste.clicked.connect(lambda: self._receive(QGuiApplication.clipboard().text()))
         self.download_button = QPushButton("Download")
@@ -113,9 +144,12 @@ class MainWindow(QMainWindow):
         self.download_button.clicked.connect(self.submit)
         settings = QPushButton("Settings")
         settings.clicked.connect(self._open_settings)
+        self.update_button = QPushButton()
+        self.update_button.clicked.connect(self._update_app)
+        self.update_button.hide()
         top = QHBoxLayout()
         top.addWidget(self.url, 1)
-        for button in (paste, self.download_button, settings):
+        for button in (paste, self.download_button, settings, self.update_button):
             top.addWidget(button)
 
         self.notice = label(name="muted")
@@ -241,12 +275,29 @@ class MainWindow(QMainWindow):
         if ready:
             self.queue.resume()
         self._start_prefetch()
+        self._try_again()
 
     def _on_engine_failed(self, message: str) -> None:
         if self.engine.missing():
             self._set_notice(message, action=("Try again", self._prepare_engine))
         else:  # the installed version keeps working
             self._set_notice(f"Update postponed. {message}")
+            self._try_again()
+
+    def _repair_tools(self) -> None:
+        """A site changed something: get the latest yt-dlp, then try once more."""
+        if self.installer.busy:
+            return  # what waits is released when it ends
+        if self.engine.checked_within(_TOOLS_ARE_FRESH):
+            self._try_again()
+        else:
+            self.installer.start(self.engine, ["yt-dlp"])
+
+    def _try_again(self) -> None:
+        self.queue.release_held()
+        again, self._list_again = self._list_again, None
+        if again:
+            again()
 
     def _update_engine(self) -> None:
         names = sorted({*self.engine.installed(), *self.engine.missing()})
@@ -273,6 +324,7 @@ class MainWindow(QMainWindow):
             self.preview.show_link(
                 Media(queries[0].url, f"{len(queries)} links"), "Press Download to add them all"
             )
+            self.options.set_media(None)
             return
         query = queries[0]
         if self._prefetch and self._prefetch.url == query.url:
@@ -281,6 +333,7 @@ class MainWindow(QMainWindow):
         if self._notice_about_input:
             self._set_notice("")
         self.preview.clear()
+        self.options.set_media(None)
         if query.is_video and not self.engine.missing():
             self._prefetch = self._lookup(query, "--no-playlist")
             self._prefetch.finished.connect(self._on_prefetched)
@@ -289,6 +342,7 @@ class MainWindow(QMainWindow):
     def _on_prefetched(self) -> None:
         if isinstance(self._prefetch.result, Media):
             self.preview.show_media(self._prefetch.result)
+            self.options.set_media(self._prefetch.result)
         else:  # the download will try again and report the reason
             link = Media(self._prefetch.url, "Details not available")
             self.preview.show_link(link, "The download will try again")
@@ -299,7 +353,7 @@ class MainWindow(QMainWindow):
             self._prefetch.deleteLater()
             self._prefetch = None
 
-    def _list(self, query: Query, whole: bool = False) -> None:
+    def _list(self, query: Query, whole: bool = False, repaired: bool = False) -> None:
         self._stop_listing()
         self._listing_query = query
         limited = query.is_channel and not whole
@@ -307,17 +361,19 @@ class MainWindow(QMainWindow):
         if not (query.playlist_url or query.is_channel):
             options = ["--no-playlist"]
         self._listing = self._lookup(query, *options)
-        self._listing.finished.connect(self._on_listed)
+        again = None if repaired else lambda: self._list(query, whole, repaired=True)
+        self._listing.finished.connect(lambda: self._on_listed(again))
         self._set_notice("Loading the list…", busy=True, action=("Stop", self._stop_listing))
 
     def _stop_listing(self) -> None:
+        self._list_again = None
         if self._listing:
             self._listing.cancel()
             self._listing.deleteLater()
             self._listing = None
         self._set_notice("")
 
-    def _on_listed(self) -> None:
+    def _on_listed(self, again: Callable[[], None] | None) -> None:
         lookup, self._listing = self._listing, None
         self._set_notice("")
         if isinstance(lookup.result, Collection):
@@ -331,6 +387,10 @@ class MainWindow(QMainWindow):
             if options := self._read_options():
                 self._download_video(lookup.url, options, lookup)
                 return
+        elif again and may_be_outdated(lookup.error):
+            self._list_again = again
+            self._set_notice("Updating the tools, then trying again…", busy=True)
+            self._repair_tools()
         else:
             self._set_notice(explain(lookup.error))
             self.notice.setToolTip(lookup.error)
@@ -344,6 +404,7 @@ class MainWindow(QMainWindow):
     def submit(self) -> None:
         if self.engine.missing():
             return
+        self._offered_links.add(self.url.text().strip())
         try:
             queries = parse_queries(self.url.text())
         except ValueError as error:
@@ -486,6 +547,54 @@ class MainWindow(QMainWindow):
         super().changeEvent(event)
         if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
             self.notifier.dismiss()
+            self._pick_up_link()
+
+    # --- New versions -----------------------------------------------------------------------
+
+    def _offer_update(self, version: str) -> None:
+        self.update_button.setText(f"Update to {version}")
+        self.update_button.setToolTip(
+            f"Downloads {APP_NAME} {version}, installs it and opens the app again."
+            if self.updater.update.url
+            else "Opens the download page."
+        )
+        self.update_button.setEnabled(True)
+        self.update_button.show()
+
+    def _update_app(self) -> None:
+        if not self.updater.update.url:  # a portable copy cannot replace itself
+            QDesktopServices.openUrl(QUrl(f"{RELEASES}/latest"))
+        elif self.updater.path:
+            self._install_update()
+        else:
+            self.update_button.setEnabled(False)
+            self.update_button.setText("Updating…")
+            self.updater.fetch()
+
+    def _on_update_progress(self, fraction: float) -> None:
+        self.update_button.setText(f"Updating {fraction:.0%}")
+
+    def _on_update_ready(self) -> None:
+        if not self.queue.active() and not QApplication.activeModalWidget():
+            self._install_update()
+            return
+        self.update_button.setText("Restart to update")
+        self.update_button.setToolTip("Unfinished downloads resume when the app opens again.")
+        self.update_button.setEnabled(True)
+
+    def _on_update_failed(self, message: str) -> None:
+        self.updater.path = None
+        self._offer_update(self.updater.update.version)
+        self._set_notice(f"The update failed. {message}")
+
+    def _install_update(self) -> None:
+        try:
+            install_update(self.updater.path, os.getpid(), Path(sys.executable))
+        except OSError as error:
+            self._on_update_failed(str(error))
+            return
+        self._updating = True
+        self.close()
 
     # --- Interface state --------------------------------------------------------------------
 
@@ -520,6 +629,24 @@ class MainWindow(QMainWindow):
 
     # --- Actions ----------------------------------------------------------------------------
 
+    def _pick_up_link(self) -> None:
+        """Use a YouTube link copied in another app, without replacing anything typed here."""
+        if not (self.settings.detect_links and self.isActiveWindow()):
+            return
+        clipboard = QGuiApplication.clipboard()
+        text = clipboard.text().strip()
+        if text in self._offered_links or not is_youtube_link(text):
+            return
+        self._offered_links.add(text)
+        if not clipboard.ownsClipboard() and self.url.text() in ("", self._picked_link):
+            self._picked_link = text
+            self._receive(text)
+
+    def _on_edited(self, text: str) -> None:
+        # Pasting by habit over a link that was picked up must not glue the two together.
+        if link := self._picked_link and inserted_link(self._picked_link, text):
+            self.url.setText(link)
+
     def _receive(self, text: str) -> None:
         """A pasted or dropped link: start working on it right away."""
         self.url.setText(text.strip())
@@ -539,8 +666,10 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def _apply_settings(self) -> None:
-        if not self.installer.busy:
+        if self.settings.nightly_engine != self.engine.nightly and not self.installer.busy:
             self.engine = Engine(self.engine.root, self.settings.nightly_engine)
+            # Later, so that a full update asked from the same dialog goes first.
+            QTimer.singleShot(0, lambda: self.installer.start(self.engine, ["yt-dlp"]))
         self._save_settings()
         self._drop_prefetch()  # it used the previous cookies
         self._start_prefetch()
@@ -569,7 +698,7 @@ class MainWindow(QMainWindow):
         self._receive(links or data.text())
 
     def closeEvent(self, event) -> None:
-        if active := len(self.queue.active()):
+        if (active := len(self.queue.active())) and not self._updating:
             answer = QMessageBox.question(
                 self,
                 "Quit?",

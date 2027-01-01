@@ -125,7 +125,7 @@ def parse_checksum(text: str, filename: str) -> str:
 
 class Engine:
     def __init__(self, root: Path, nightly: bool = False, tools: dict[str, Tool] | None = None):
-        self.root = root
+        self.root, self.nightly = root, nightly
         self.tools = tools or tools_for(platform.system(), platform.machine(), nightly)
         self._manifest_path = root / "manifest.json"
 
@@ -160,8 +160,12 @@ class Engine:
         return EnginePaths(ytdlp, ffmpeg_dir, deno)
 
     def update_due(self) -> bool:
+        return not self.checked_within(UPDATE_INTERVAL)
+
+    def checked_within(self, seconds: float) -> bool:
+        """Tell whether yt-dlp was compared with its latest version that recently."""
         checked = (self._manifest().get("yt-dlp") or {}).get("checked", 0)
-        return not 0 <= time.time() - checked < UPDATE_INTERVAL
+        return 0 <= time.time() - checked < seconds
 
     # --- Installation --------------------------------------------------------------------------
 
@@ -174,7 +178,7 @@ class Engine:
         return [name for name in self.tools if self._executable(name)]
 
     def _install(self, tool: Tool, progress: ProgressCallback) -> bool:
-        checksums = self._read(f"{tool.base_url}/{tool.checksums}").decode("utf-8", "replace")
+        checksums = read_url(f"{tool.base_url}/{tool.checksums}").decode("utf-8", "replace")
         digest = parse_checksum(checksums, tool.archive)
         current = self._manifest().get(tool.name) or {}
         if current.get("sha256") == digest and self._executable(tool.name):
@@ -183,7 +187,7 @@ class Engine:
         self.root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=self.root, prefix="tmp-") as temporary:
             archive = Path(temporary) / tool.archive
-            self._download(f"{tool.base_url}/{tool.archive}", archive, digest, tool.name, progress)
+            download(f"{tool.base_url}/{tool.archive}", archive, digest, tool.name, progress)
             unpacked = Path(temporary) / "unpacked"
             _extract(archive, unpacked, tool)
             main = _locate(unpacked, tool)
@@ -207,37 +211,6 @@ class Engine:
             for folder in self.root.glob(f"{name}-*"):
                 if folder.is_dir() and folder.name not in used:
                     shutil.rmtree(folder, ignore_errors=True)
-
-    # --- Network -------------------------------------------------------------------------------
-
-    @staticmethod
-    def _open(url: str):
-        return open_url(url)
-
-    def _read(self, url: str) -> bytes:
-        try:
-            with self._open(url) as response:
-                return response.read(1 << 20)
-        except OSError as error:
-            raise EngineError(f"Download failed: {error}") from error
-
-    def _download(
-        self, url: str, target: Path, digest: str, name: str, progress: ProgressCallback
-    ) -> None:
-        sha = hashlib.sha256()
-        try:
-            with self._open(url) as response, target.open("wb") as output:
-                total = int(response.headers.get("Content-Length") or 0)
-                received = 0
-                while chunk := response.read(1 << 18):
-                    output.write(chunk)
-                    sha.update(chunk)
-                    received += len(chunk)
-                    progress(name, received, total)
-        except OSError as error:
-            raise EngineError(f"Could not download {name}: {error}") from error
-        if sha.hexdigest() != digest:
-            raise EngineError(f"{name}: wrong SHA-256 checksum, file rejected. Try again.")
 
 
 def _extract(archive: Path, target: Path, tool: Tool) -> None:
@@ -266,6 +239,33 @@ def _locate(folder: Path, tool: Tool) -> Path:
         match.chmod(0o755)
         found.append(match.relative_to(folder))
     return found[0]
+
+
+def read_url(url: str) -> bytes:
+    """Content of a small file."""
+    try:
+        with open_url(url) as response:
+            return response.read(1 << 20)
+    except OSError as error:
+        raise EngineError(f"Download failed: {error}") from error
+
+
+def download(url: str, target: Path, digest: str, name: str, progress: ProgressCallback) -> None:
+    """Save a file, provided that it has the expected SHA-256."""
+    sha = hashlib.sha256()
+    try:
+        with open_url(url) as response, target.open("wb") as output:
+            total = int(response.headers.get("Content-Length") or 0)
+            received = 0
+            while chunk := response.read(1 << 18):
+                output.write(chunk)
+                sha.update(chunk)
+                received += len(chunk)
+                progress(name, received, total)
+    except OSError as error:
+        raise EngineError(f"Could not download {name}: {error}") from error
+    if sha.hexdigest() != digest:
+        raise EngineError(f"{name}: wrong SHA-256 checksum, file rejected. Try again.")
 
 
 def open_url(url: str, timeout: float = 30):

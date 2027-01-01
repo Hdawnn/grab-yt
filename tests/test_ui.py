@@ -1,18 +1,21 @@
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QBuffer, Qt
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QClipboard, QColor, QDesktopServices, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from ytdownloader.core.engine import Engine
+from ytdownloader.core.engine import Engine, EngineError
+from ytdownloader.core.formats import Track
 from ytdownloader.core.media import Collection, Media
 from ytdownloader.core.options import DownloadOptions, Kind
 from ytdownloader.core.settings import Settings
 from ytdownloader.core.store import load_queue
-from ytdownloader.ui import thumbnails
+from ytdownloader.core.updates import Update
+from ytdownloader.ui import main_window, thumbnails, updater
 from ytdownloader.ui.background import EngineInstaller
 from ytdownloader.ui.downloads import Job, State
 from ytdownloader.ui.main_window import MainWindow
@@ -26,11 +29,26 @@ class FakePaths:
 
 
 class FakeEngine(Engine):
+    fresh = offline = False
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.requests = []
+
     def missing(self):
         return []
 
     def update_due(self):
         return False
+
+    def checked_within(self, seconds):
+        return self.fresh
+
+    def install(self, names, progress):
+        self.requests.append(names)
+        if self.offline:
+            raise EngineError("No connection")
+        return names
 
     def paths(self):
         return FakePaths()
@@ -569,3 +587,239 @@ def test_preview_title_uses_two_lines_without_moving_the_window(qtbot, window):
     first, second = lines("word " * 60)
     assert first.endswith("word") and second.endswith("…")
     assert len(lines("x" * 300)) == 2
+
+
+# --- Repair -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("situation", ["updated", "already fresh", "offline"])
+def test_refused_download_gets_a_second_chance(qtbot, window, situation):
+    window.engine.fresh = situation == "already fresh"
+    window.engine.offline = situation == "offline"
+    window.queue.add(job(window, "outdated"))
+    wait_done(qtbot, window)
+    assert window.engine.requests == ([] if situation == "already fresh" else [["yt-dlp"]])
+    assert not window.queue.jobs[0].message
+
+
+def test_second_chance_is_given_once(qtbot, window):
+    window.queue.add(job(window, "outdated-forever"))
+    (refused,) = window.queue.jobs
+    qtbot.waitUntil(lambda: refused.state is State.FAILED, timeout=8000)
+    assert "up-to-date tools" in refused.message
+    assert len(window.engine.requests) == 1
+    window._rows[refused].retry.click()  # the user insists: the tools are checked again
+    qtbot.waitUntil(lambda: len(window.engine.requests) == 2, timeout=8000)
+    qtbot.waitUntil(lambda: refused.state is State.FAILED, timeout=8000)
+
+
+def test_held_download_can_be_cancelled_and_is_saved(qtbot, window, reopen):
+    window.installer.busy = True  # an update that takes its time
+    window.queue.add(job(window, "outdated"), job(window, "outdated2"))
+    first, second = window.queue.jobs
+    qtbot.waitUntil(lambda: first.on_hold and second.on_hold, timeout=8000)
+    assert window._rows[first].status.full_text().startswith("Updating the tools")
+    first.cancel()
+    window.queue.release_held()
+    assert first.state is State.CANCELLED
+    wait = job(window, "outdated3")
+    window.queue.add(wait)
+    qtbot.waitUntil(lambda: wait.on_hold, timeout=8000)
+    again = reopen()
+    qtbot.waitUntil(lambda: [j.state for j in again.queue.jobs][-1] is State.DONE, timeout=8000)
+
+
+def test_other_failures_do_not_touch_the_tools(qtbot, window):
+    window.queue.add(job(window, "fail"))
+    qtbot.waitUntil(lambda: window.queue.jobs[0].state is State.FAILED, timeout=8000)
+    assert not window.engine.requests
+
+
+def test_list_is_loaded_again_after_an_update(qtbot, window):
+    window.url.setText("https://x.test/listing-outdated")
+    window.submit()
+    qtbot.waitUntil(lambda: "up-to-date tools" in window.notice.text(), timeout=8000)
+    assert window.engine.requests == [["yt-dlp"]]
+
+
+# --- Copied links -------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def copy(window, monkeypatch, qtbot):
+    """Copy a text in another app, then come back to the window."""
+    qtbot.waitUntil(window.isActiveWindow)
+    monkeypatch.setattr(QClipboard, "ownsClipboard", lambda _: False)
+
+    def copy(text):
+        QGuiApplication.clipboard().setText(text)
+        window._pick_up_link()
+
+    yield copy
+    QGuiApplication.clipboard().clear()
+
+
+def test_copied_link_is_picked_up_once(qtbot, window, copy):
+    copy(watch("copiedlink0"))
+    assert window.url.text() == watch("copiedlink0")
+    assert window._prefetch.running
+    copy(watch("copiedlink1"))  # the first one was not touched: the new one takes its place
+    assert window.url.text() == watch("copiedlink1")
+    window.submit()
+    window._pick_up_link()
+    assert window.url.text() == ""
+    wait_done(qtbot, window)
+
+
+def test_copied_link_never_replaces_what_was_typed(window, copy):
+    window.url.setText("my search")
+    copy(watch("copiedlink2"))
+    assert window.url.text() == "my search"
+    window.url.clear()
+    for text in ("a secret", "https://bank.test/account", watch("copiedlink2")):
+        copy(text)
+        assert window.url.text() == ""
+    window.settings.detect_links = False
+    copy(watch("copiedlink3"))
+    assert window.url.text() == ""
+
+
+def test_link_pasted_by_habit_is_not_doubled(qtbot, window, copy):
+    copy(watch("copiedlink4"))
+    window.url.setFocus()
+    window.url.setCursorPosition(20)
+    window.url.paste()
+    assert window.url.text() == watch("copiedlink4")
+
+
+# --- Qualities ----------------------------------------------------------------------------------
+
+
+def qualities(window):
+    combo = window.options.quality
+    return [combo.itemText(i) for i in range(combo.count())]
+
+
+def choose_quality(window, value):
+    combo = window.options.quality
+    combo.setCurrentIndex(combo.findData(value))
+    combo.activated.emit(combo.currentIndex())
+
+
+def test_qualities_follow_the_video(qtbot, window):
+    assert "Up to 4320p" in qualities(window)
+    choose_quality(window, 480)
+    window._receive(watch("typical0000"))
+    qtbot.waitUntil(lambda: "2160p  ·  ~499 MB" in qualities(window), timeout=8000)
+    assert len(qualities(window)) == 7
+    assert window.options.quality.currentText() == "360p  ·  ~13 MB"  # there is no 480p
+    assert window.options.options().quality == 360
+    window.options.clip.setChecked(True)
+    assert "2160p" in qualities(window)  # the size of a clip cannot be known
+    window.options.clip.setChecked(False)
+    window.options.set_kind(Kind.AUDIO)
+    assert "320 kbps  ·  ~7.6 MB" in qualities(window)
+    window.options.set_kind(Kind.VIDEO)
+    window.url.clear()
+    window._start_prefetch()
+    assert window.options.quality.currentText() == "Up to 480p"  # the choice itself is intact
+
+
+def test_quality_is_remembered(qtbot, window, reopen):
+    choose_quality(window, 720)
+    window.options.set_kind(Kind.AUDIO)
+    choose_quality(window, 192)
+    window.options.format.setCurrentIndex(window.options.format.findData("flac"))
+    window.options.format.setCurrentIndex(window.options.format.findData("mp3"))
+    assert window.options.options().quality == 192
+    again = reopen()
+    assert again.options.options().quality == 192
+    again.options.set_kind(Kind.VIDEO)
+    assert again.options.options().quality == 720
+    choose_quality(again, None)
+    assert again.settings.video_quality == 0
+
+
+def test_unusual_height_is_remembered_as_what_it_stands_for(window):
+    wide = Track(video="avc1", resolution=804)
+    window.options.set_media(Media("https://x.test/a", "Wide", tracks=(wide,)))
+    choose_quality(window, 804)
+    assert window.settings.video_quality == 1080
+
+
+# --- New versions -------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def release(window, tmp_path, monkeypatch):
+    """Publishes version 9.0; returns what gets installed."""
+    installed = []
+    monkeypatch.setattr(updater, "find_update", lambda *_: Update("9.0", "https://x.test/f", "0"))
+    monkeypatch.setattr(updater, "fetch_update", lambda *_: tmp_path / "setup")
+    monkeypatch.setattr(main_window, "install_update", lambda *args: installed.append(args))
+    window.updater._file = "setup"
+    return installed
+
+
+def test_app_updates_in_one_click(qtbot, window, release):
+    assert window.update_button.isHidden()
+    window.updater.check()
+    qtbot.waitUntil(window.update_button.isVisible)
+    assert window.update_button.text() == "Update to 9.0"
+    window.update_button.click()
+    qtbot.waitUntil(window.isHidden)
+    assert release == [(window.updater.path, os.getpid(), Path(sys.executable))]
+
+
+def test_update_waits_for_the_downloads(qtbot, window, release, monkeypatch):
+    window.updater.check()
+    qtbot.waitUntil(window.update_button.isVisible)
+    window.queue.add(job(window, "slow"))
+    window.update_button.click()
+    qtbot.waitUntil(lambda: window.update_button.text() == "Restart to update")
+    assert window.isVisible()
+    assert not release
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: pytest.fail("asked for nothing"))
+    window.update_button.click()
+    assert window.isHidden()
+    assert len(load_queue(window._queue_path)) == 1
+
+
+def test_failed_update_can_be_tried_again(qtbot, window, release, monkeypatch):
+    def broken(*_):
+        raise EngineError("No connection")
+
+    working = updater.fetch_update
+    monkeypatch.setattr(updater, "fetch_update", broken)
+    window.updater.check()
+    qtbot.waitUntil(window.update_button.isVisible)
+    window.update_button.click()
+    qtbot.waitUntil(lambda: "No connection" in window.notice.text())
+    assert window.update_button.isEnabled()
+    assert window.update_button.text() == "Update to 9.0"
+    monkeypatch.setattr(updater, "fetch_update", working)
+    window.update_button.click()
+    qtbot.waitUntil(window.isHidden)
+    assert len(release) == 1
+
+
+def test_portable_copy_opens_the_download_page(qtbot, window, release, monkeypatch):
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    monkeypatch.setattr(updater, "find_update", lambda *_: Update("9.0"))
+    window.updater.check()
+    qtbot.waitUntil(window.update_button.isVisible)
+    window.update_button.click()
+    assert opened == ["https://github.com/Hdawnn/grab-yt/releases/latest"]
+    assert window.isVisible()
+
+
+def test_nothing_is_looked_up_from_source_or_without_news(qtbot, window, release, monkeypatch):
+    window.updater._file = None
+    window.updater.check()
+    assert not window.updater._busy
+    window.updater._file = "setup"
+    monkeypatch.setattr(updater, "find_update", lambda *_: None)
+    window.updater.check()
+    qtbot.waitUntil(lambda: not window.updater._busy)
+    assert window.update_button.isHidden()

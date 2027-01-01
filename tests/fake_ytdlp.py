@@ -5,6 +5,8 @@ import sys
 import time
 from pathlib import Path
 
+from youtube_formats import INFO
+
 args = sys.argv[1:]
 url = args[-1]
 if "--dump-single-json" in args:
@@ -19,6 +21,10 @@ if "--dump-single-json" in args:
         print(json.dumps({"title": "My: playlist", "entries": entries}))
     elif "fail" in url:
         sys.exit("ERROR: [youtube] x: Private video. Sign in")
+    elif "listing-outdated" in url:
+        sys.exit("ERROR: [x] y: Oops; Confirm you are on the latest version using  yt-dlp -U")
+    elif "typical" in url:
+        print(json.dumps({**INFO, "webpage_url": url}))
     else:
         print(json.dumps({"title": "Clip <b>é</b>", "webpage_url": url, "duration": 61}))
     sys.exit()
@@ -41,6 +47,10 @@ print('@@P ["1",50,100,NA,1000,3]', flush=True)
 print("reused lookup" if reused else "own extraction", flush=True)
 if "fail" in url:
     print("ERROR: [youtube] x: Private video. Sign in", flush=True)
+    sys.exit(1)
+if "outdated" in url and ("forever" in url or not (temp / "tried").exists()):
+    (temp / "tried").write_text("")
+    print("ERROR: unable to download video data: HTTP Error 403: Forbidden", flush=True)
     sys.exit(1)
 if "slow" in url and "lookupslow" not in url:
     time.sleep(60)

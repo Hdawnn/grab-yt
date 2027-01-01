@@ -1,7 +1,12 @@
 # Changelog
 
-## 1.4.1
+## 1.5.0
 
+- The app updates itself: one button downloads the new version, installs it and opens it again.
+- When a site refuses a download, yt-dlp is updated and the download is tried again.
+- A YouTube link copied in another app appears by itself when you come back to grab-yt.
+- The quality menu shows what the video really offers, with the size of the file.
+- The chosen quality is remembered.
 - Long titles are shown on two lines in the preview.
 
 ## 1.4.0

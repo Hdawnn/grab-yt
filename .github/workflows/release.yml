@@ -21,6 +21,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      - name: Check that the tag matches the version of the app
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: grep -qF "__version__ = \"${GITHUB_REF_NAME#v}\"" src/ytdownloader/__init__.py
       - if: runner.os == 'Linux'
         run: >
           sudo apt-get update -q && sudo apt-get install -y -q libegl1 libxkbcommon-x11-0
@@ -95,6 +99,7 @@ jobs:
           if ($window.MainWindowTitle -ne "grab-yt") { throw "Title: $($window.MainWindowTitle)" }
           Stop-Process $window
           $window.WaitForExit()
+          packaging\check_update.ps1 -App $app -Setup "dist\$setup"
           Invoke-Checked "$app\unins000.exe" $silent
           if ((Get-Content $settings -Raw) -notmatch '"parallel_downloads": 5') {
             throw "The settings were lost"
@@ -126,6 +131,12 @@ jobs:
           gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
           gh release upload "$GITHUB_REF_NAME" files/* --clobber
+          # Last, because the app offers the update as soon as this file is there.
+          for file in files/*; do sha256sum "$file"; done |
+            jq -Rn --arg version "${GITHUB_REF_NAME#v}" '{version: $version, files:
+              [inputs | split("  ") | {(.[1] | sub("files/"; "")): .[0]}] | add}' > latest.json
+          cat latest.json
+          gh release upload "$GITHUB_REF_NAME" latest.json --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

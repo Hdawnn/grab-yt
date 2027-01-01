@@ -2,11 +2,13 @@ import json
 
 import pytest
 
-from ytdownloader.core.errors import explain
+from ytdownloader.core.errors import explain, may_be_outdated
 from ytdownloader.core.media import (
     Collection,
     format_duration,
     format_size,
+    inserted_link,
+    is_youtube_link,
     parse_queries,
     parse_query,
     parse_result,
@@ -399,3 +401,40 @@ def test_queue_saved_by_an_older_version_is_kept(tmp_path):
     path = tmp_path / "queue.json"
     path.write_text(json.dumps([entry, {**entry, "duration": "long"}]))
     assert load_queue(path) == [record(tmp_path)]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("https://youtu.be/abcdefghijk", True),
+        ("youtube.com/watch?v=abcdefghijk&t=3", True),
+        ("https://music.youtube.com/watch?v=abcdefghijk", True),
+        ("https://www.youtube.com/playlist?list=PL1", True),
+        ("https://www.youtube.com/@someone", True),
+        ("https://www.youtube.com/feed/history", False),
+        ("https://bank.test/?next=youtube.com/watch?v=abcdefghijk", False),
+        ("look at https://youtu.be/abcdefghijk", False),
+        ("https://youtu.be/abcdefghijk\nhttps://youtu.be/abcdefghijl", False),
+        ("", False),
+        ("https://youtu.be/" + "x" * 1000, False),
+    ],
+)
+def test_youtube_links_are_recognised(text, expected):
+    assert is_youtube_link(text) is expected
+
+
+@pytest.mark.parametrize("position", [0, 14, 28])
+def test_link_pasted_over_another(position):
+    old, new = "https://youtu.be/abcdefghijk", "https://vimeo.com/1"
+    for pasted in (new, old):
+        assert inserted_link(old, old[:position] + pasted + old[position:]) == pasted
+    assert inserted_link(old, f"{old} {new}") == ""  # typed on purpose, one after the other
+    assert inserted_link(old, old + "&t=3") == inserted_link(old, old[:5]) == ""
+
+
+def test_only_some_failures_call_for_newer_tools():
+    unexpected = "[youtube] x: Oops; please report this. Confirm you are on the latest version"
+    assert may_be_outdated(unexpected)
+    assert may_be_outdated("unable to download video data: HTTP Error 403: Forbidden")
+    for other in ("Private video. Sign in", "Sign in to confirm you\u2019re not a bot", "", "Odd"):
+        assert not may_be_outdated(other)

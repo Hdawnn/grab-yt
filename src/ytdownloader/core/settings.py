@@ -23,11 +23,14 @@ class Settings:
     kind: str = "video"
     video_format: str = "mp4"
     audio_format: str = "mp3"
+    video_quality: int = 0  # largest height wanted, 0 for the best
+    audio_quality: int = 0  # MP3 bitrate, 0 for the best
     embed_metadata: bool = True
     subtitles: bool = False
     skip_sponsors: bool = False
     detailed_names: bool = False
     notify: bool = True
+    detect_links: bool = True
 
     @classmethod
     def load(cls, path: Path) -> Settings:

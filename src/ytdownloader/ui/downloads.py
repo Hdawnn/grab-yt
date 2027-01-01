@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, Signal
 
-from ..core.errors import explain
+from ..core.errors import explain, may_be_outdated
 from ..core.media import Collection, Media
 from ..core.options import DownloadOptions, NetworkOptions, download_command, unique_path
 from ..core.progress import ProgressTracker
@@ -56,6 +56,9 @@ class Job(QObject):
         self.index, self.total = index, total
         self.state = State.QUEUED
         self.message = ""
+        self.outdated = False  # failed in a way that a newer yt-dlp could fix
+        self.on_hold = False  # queued, but not to be started yet
+        self.repaired = False  # had its second chance
         self.tracker = ProgressTracker()
         self._reader = LineReader()
         # Kept next to the destination, so finishing is a plain rename.
@@ -82,7 +85,7 @@ class Job(QObject):
             token=record.token,
         )
         job.state = _SAVED_STATES[record.state]
-        job.message = record.message
+        job.message = "" if job.state is State.QUEUED else record.message
         job.tracker.fraction = record.fraction
         return job
 
@@ -123,7 +126,7 @@ class Job(QObject):
             self.destination.mkdir(parents=True, exist_ok=True)
         except OSError as error:
             self._reader.log.append(str(error))
-            self._finish(State.FAILED, explain(str(error)))
+            self._fail(str(error))
             return
         self.state = State.RUNNING
         if self._unchecked and not self._lookup:
@@ -148,7 +151,7 @@ class Job(QObject):
             if isinstance(result, Collection):
                 error = "This link is a list. Paste it on its own to pick from it."
             self._reader.log.append(error)
-            self._finish(State.FAILED, explain(error))
+            self._fail(error)
             return
         self._launch()
 
@@ -202,10 +205,17 @@ class Job(QObject):
             self.state = State.CANCELLED
             kill_tree(self._process)
         else:
+            self.on_hold = False
             self._finish(State.CANCELLED)
 
     def requeue(self) -> None:
-        self.state, self.message = State.QUEUED, ""
+        self.state, self.message, self.on_hold = State.QUEUED, "", False
+        self.changed.emit()
+
+    def hold(self) -> None:
+        """Wait for the tools to be updated before a second try."""
+        self.state, self.message = State.QUEUED, "Updating the tools, then trying again"
+        self.on_hold = self.repaired = True
         self.changed.emit()
 
     def wait_stopped(self) -> None:
@@ -248,7 +258,7 @@ class Job(QObject):
         elif self._used_lookup and not self.tracker.clip_out_of_range:
             self._launch()  # the links found earlier may have expired: start from the URL
         else:
-            self._finish(State.FAILED, explain(self.tracker.error))
+            self._fail(self.tracker.error)
 
     def _deliver(self, source: Path) -> None:
         """Move the finished file to its destination, without replacing another one."""
@@ -256,12 +266,16 @@ class Job(QObject):
             target = _move(source, unique_path(self.destination, source.name))
         except OSError as error:
             self._reader.log.append(str(error))
-            self._finish(State.FAILED, explain(str(error)))
+            self._fail(str(error))
             return
         self.tracker.filepath = str(target)
         self.discard_partial_files()
         # An error alongside a finished file only concerns an optional extra.
         self._finish(State.DONE, "Done, with a warning" if self.tracker.error else "")
+
+    def _fail(self, error: str) -> None:
+        self.outdated = may_be_outdated(error)
+        self._finish(State.FAILED, explain(error))
 
     def _finish(self, state: State, message: str = "") -> None:
         self.state, self.message = state, message
@@ -285,6 +299,7 @@ class DownloadQueue(QObject):
     job_removed = Signal(object)
     changed = Signal()
     idle = Signal(list)  # the jobs that ended since the queue was last idle
+    tools_suspected = Signal()  # some jobs wait for newer tools, until `release_held`
 
     def __init__(
         self,
@@ -336,6 +351,9 @@ class DownloadQueue(QObject):
         self.pump()
 
     def _on_finished(self, job: Job) -> None:
+        if job.state is State.FAILED and job.outdated and not job.repaired:
+            job.hold()
+            self.tools_suspected.emit()
         if job.state is State.DONE:
             # Losing an entry only means that a file could be downloaded again.
             with contextlib.suppress(OSError):
@@ -344,9 +362,16 @@ class DownloadQueue(QObject):
             self._ended.append(job)
         self.pump()
 
+    def release_held(self) -> None:
+        for job in self.jobs:
+            if job.on_hold:
+                job.requeue()
+        self.pump()
+
     def retry(self, job: Job) -> None:
         if job.state not in ACTIVE:
             job.wait_stopped()
+            job.repaired = False
             job.requeue()
             self.pump()
 
@@ -405,7 +430,7 @@ class DownloadQueue(QObject):
         for job in self.jobs:
             if running >= self._parallel():
                 break
-            if job.state is not State.QUEUED:
+            if job.state is not State.QUEUED or job.on_hold:
                 continue
             if saved := self._history.find(job.key):
                 job.discard_partial_files()

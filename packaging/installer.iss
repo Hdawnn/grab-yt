@@ -44,6 +44,42 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\ytdownloader.exe"; Tasks: des
 
 [Run]
 Filename: "{app}\ytdownloader.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ytdownloader.exe"; Flags: nowait; Check: StartedByTheApp
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\ytdownloader\tools"
+Type: filesandordirs; Name: "{localappdata}\ytdownloader\updates"
+
+[Code]
+// To update itself, the app starts this installer with /WAITPID=<its process> and then closes.
+function OpenProcess(Access: DWORD; Inherit: BOOL; Id: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function AppProcess: Integer;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:waitpid|0}'), 0);
+end;
+
+function StartedByTheApp: Boolean;
+begin
+  Result := AppProcess <> 0;
+end;
+
+function InitializeSetup: Boolean;
+var
+  Process: THandle;
+begin
+  Result := True;
+  if not StartedByTheApp then
+    Exit;
+  Process := OpenProcess($100000, False, AppProcess);  // allowed to wait for it
+  if Process <> 0 then
+  begin
+    WaitForSingleObject(Process, 60000);
+    CloseHandle(Process);
+  end;
+end;
