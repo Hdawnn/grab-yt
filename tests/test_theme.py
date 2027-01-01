@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication, QDialog
 from ytdownloader.core.settings import DEFAULT_COLOR, Settings
 from ytdownloader.ui.color_picker import ColorPicker
 from ytdownloader.ui.settings_dialog import SettingsDialog
-from ytdownloader.ui.theme import apply_theme, contrast, derive, is_dark, load_fonts
+from ytdownloader.ui.theme import apply_theme, contrast, derive, is_dark
 
 GREEN = "#1d3a31"
 
@@ -34,11 +34,7 @@ def test_default_is_dark():
 
 
 def test_bundled_font_is_used(qapp):
-    font = qapp.font()
-    load_fonts(qapp)
-    used = QFontInfo(qapp.font())
-    qapp.setFont(font)
-    assert used.family() == "Inter Display"
+    assert QFontInfo(qapp.font()).family() == "Inter Display"
 
 
 @pytest.fixture
