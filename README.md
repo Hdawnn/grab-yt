@@ -8,6 +8,8 @@
 
 A fast, clean desktop app for Windows and Linux.
 
+[![Current version](https://img.shields.io/github/v/release/Hdawnn/grab-yt?style=for-the-badge&label=version&labelColor=24292f&color=57606a)](../../releases/latest)
+
 [**Download for Windows**](../../releases/latest/download/grab-yt-windows-x64-setup.exe) ·
 [Linux](../../releases/latest/download/grab-yt-linux-x64.tar.gz) ·
 [All versions](../../releases) ·
