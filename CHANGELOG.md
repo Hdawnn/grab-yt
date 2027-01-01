@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1
+
+- Long titles are shown on two lines in the preview.
+
 ## 1.4.0
 
 - New design built around pictures: the video appears as soon as its link is pasted.

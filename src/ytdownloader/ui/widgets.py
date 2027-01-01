@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QDesktopServices, QIcon, QPainter, QPixmap, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -56,14 +56,15 @@ def label(text: str = "", name: str = "") -> QLabel:
 
 
 class ElidedLabel(QLabel):
-    """Single-line text, shortened to fit the available width."""
+    """Text shortened to fit the available width, on one line or more."""
 
-    def __init__(self, text: str = "", name: str = "") -> None:
+    def __init__(self, text: str = "", name: str = "", lines: int = 1) -> None:
         super().__init__()
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setObjectName(name)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._full = ""
+        self._lines = lines
         self.set_text(text)
 
     def set_text(self, text: str) -> None:
@@ -80,8 +81,27 @@ class ElidedLabel(QLabel):
         self._elide()
 
     def _elide(self) -> None:
+        width = max(self.width(), 40)
+        *shown, rest = self._split(width)
         mode = Qt.TextElideMode.ElideRight
-        self.setText(self.fontMetrics().elidedText(self._full, mode, max(self.width(), 40)))
+        self.setText("\n".join([*shown, self.fontMetrics().elidedText(rest, mode, width)]))
+
+    def _split(self, width: int) -> list[str]:
+        """Cut the text between words; the last part holds all that remains."""
+        if self._lines == 1:
+            return [self._full]
+        layout = QTextLayout(self._full, self.font())
+        option = QTextOption()
+        option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        layout.setTextOption(option)
+        layout.beginLayout()
+        starts = []
+        while len(starts) < self._lines and (line := layout.createLine()).isValid():
+            line.setLineWidth(width)
+            starts.append(line.textStart())
+        layout.endLayout()
+        ends = [*starts[1:], None]
+        return [self._full[a:b].rstrip() for a, b in zip(starts, ends, strict=True)] or [""]
 
 
 def join(*parts: str) -> str:
@@ -94,7 +114,7 @@ class PreviewPanel(QWidget):
     def __init__(self, loader: ThumbnailLoader) -> None:
         super().__init__()
         self.picture = Thumbnail(loader, 272)
-        self.title = ElidedLabel(name="video")
+        self.title = ElidedLabel(name="video", lines=2)
         self.author = ElidedLabel(name="muted")
         self.setFixedWidth(self.picture.width())
         layout = QVBoxLayout(self)
@@ -105,6 +125,10 @@ class PreviewPanel(QWidget):
         layout.addWidget(self.title)
         layout.addWidget(self.author)
         layout.addStretch()
+        # Room for two lines from the start, so that the window never moves.
+        self.title.ensurePolished()
+        self.title.setText("\n")
+        self.setFixedHeight(layout.sizeHint().height())
         self.clear()
 
     def clear(self) -> None:

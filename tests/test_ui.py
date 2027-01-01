@@ -550,3 +550,22 @@ def test_small_window_shows_the_list_instead_of_the_queue(qtbot, window):
     window.resize(820, 560)
     window._close_collection()
     assert window.queue_section.isVisible()
+
+
+def test_preview_title_uses_two_lines_without_moving_the_window(qtbot, window):
+    preview, title = window.preview, window.preview.title
+    height = preview.height()
+
+    def lines(text):
+        preview.show_media(Media("https://x.test/v", text))
+        assert preview.height() == height
+        assert title.full_text() == text
+        shown = title.text().split("\n")
+        assert all(title.fontMetrics().horizontalAdvance(x) <= title.width() for x in shown)
+        return shown
+
+    assert lines("Short") == ["Short"]
+    assert " ".join(lines("Last To Leave Grocery Store, Wins $250,000")).endswith("$250,000")
+    first, second = lines("word " * 60)
+    assert first.endswith("word") and second.endswith("…")
+    assert len(lines("x" * 300)) == 2
