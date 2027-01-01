@@ -20,8 +20,6 @@ A fast, clean desktop app for Windows and Linux.
   <img src="docs/screenshot-light.png" width="760" alt="The grab-yt window with a video ready to download and four others in the queue">
 </picture>
 
-<sub>Pictures: Blender Open Movies, CC BY</sub>
-
 </div>
 
 ## Features
@@ -110,29 +108,16 @@ without restoring any detail.
 they have ended. Private, members-only and age-restricted videos need the cookies of an account that
 can watch them.
 
-## How it works
-
-```mermaid
-flowchart LR
-    A[Link] --> B[grab-yt]
-    B --> C[yt-dlp<br>finds and downloads]
-    C --> D[ffmpeg<br>merges and converts]
-    D --> E[Your file]
-```
-
-grab-yt is the interface and the queue. Three open-source tools do the rest:
-[yt-dlp](https://github.com/yt-dlp/yt-dlp) downloads, [ffmpeg](https://ffmpeg.org) merges and
-converts, and [Deno](https://deno.com) runs the scripts YouTube requires. They are
-downloaded from GitHub, ffmpeg from the builds made by the yt-dlp team, and checked with SHA-256.
-
-To build the app or change it, see the [development guide](docs/DEVELOPMENT.md).
-
 ## Responsible use
 
 YouTube's terms of service forbid downloading outside the features it provides. Only download your
 own content, freely licensed content, or content you have permission or a legal exception to copy.
 
 grab-yt is an independent project, not affiliated with YouTube or Google.
+
+## Contributing
+
+The [development guide](docs/DEVELOPMENT.md) explains how to run, test and build the app.
 
 ## License
 
