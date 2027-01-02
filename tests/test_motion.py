@@ -4,7 +4,11 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
 
 from ytdownloader.ui import motion
-from ytdownloader.ui.motion import Motion, WheelGlide
+from ytdownloader.ui.motion import Motion, WheelGlide, wanted
+
+
+def test_the_setting_of_the_system_can_be_read():
+    assert wanted() in (True, False)
 
 
 @pytest.mark.parametrize("animated", [True, False])
