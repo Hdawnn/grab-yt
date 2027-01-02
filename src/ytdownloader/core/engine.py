@@ -22,6 +22,7 @@ import urllib.request
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 
 import certifi
@@ -46,7 +47,7 @@ class Tool:
     archive: str
     checksums: str
     executables: tuple[str, ...]  # the first one is the main executable
-    only_executables: bool = False
+    kept: tuple[str, ...] = ("*",)  # the files to extract, by name
 
 
 @dataclass(frozen=True)
@@ -75,7 +76,12 @@ def tools_for(system: str, machine: str, nightly: bool = False) -> dict[str, Too
     if not arm and machine.lower() not in ("x86_64", "amd64"):
         raise EngineError(f"Unsupported processor: {machine}")
     if windows:  # Windows on ARM runs x64 binaries
-        ytdlp, ytdlp_exe, ffmpeg, deno = "yt-dlp_win", "yt-dlp.exe", "win64-gpl.zip", "x86_64-pc"
+        ytdlp, ytdlp_exe, ffmpeg, deno = (
+            "yt-dlp_win",
+            "yt-dlp.exe",
+            "win64-gpl-shared.zip",
+            "x86_64-pc",
+        )
     elif arm:
         ytdlp = ytdlp_exe = "yt-dlp_linux_aarch64"
         ffmpeg, deno = "linuxarm64-gpl.tar.xz", "aarch64-unknown"
@@ -100,7 +106,8 @@ def tools_for(system: str, machine: str, nightly: bool = False) -> dict[str, Too
             f"ffmpeg-master-latest-{ffmpeg}",
             "checksums.sha256",
             (f"ffmpeg{suffix}", f"ffprobe{suffix}"),
-            only_executables=True,
+            # On Windows, both programs share their libraries: half the size.
+            kept=(f"ffmpeg{suffix}", f"ffprobe{suffix}", "*.dll"),
         ),
         "deno": Tool(
             "deno",
@@ -216,7 +223,7 @@ class Engine:
 
 def _extract(archive: Path, target: Path, tool: Tool) -> None:
     def wanted(name: str) -> bool:
-        return not tool.only_executables or PurePosixPath(name).name in tool.executables
+        return any(fnmatch(PurePosixPath(name).name, pattern) for pattern in tool.kept)
 
     target.mkdir()
     try:

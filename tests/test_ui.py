@@ -1,11 +1,12 @@
+import gc
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QBuffer, Qt
-from PySide6.QtGui import QClipboard, QColor, QDesktopServices, QGuiApplication, QImage
+from PySide6.QtCore import QBuffer, QPoint, QPointF, Qt
+from PySide6.QtGui import QClipboard, QColor, QDesktopServices, QGuiApplication, QImage, QWheelEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ytdownloader.core.engine import Engine, EngineError
@@ -928,3 +929,88 @@ def test_color_is_saved_with_the_settings(qtbot, window, monkeypatch):
     monkeypatch.setattr(SettingsDialog, "exec", choose)
     window._open_settings()
     assert Settings.load(window._settings_path).color == "#1d3a31"
+
+
+# --- Animations -----------------------------------------------------------------------------
+
+
+def test_a_single_row_opens_then_closes_gently(window, qtbot):
+    window.queue._paused = True  # only the rows matter here
+    window._enqueue([job(window, "a")])
+    (row,) = window._rows.values()
+    assert row.maximumHeight() < 20
+    row.job.state = State.RUNNING  # while the row opens
+    row.refresh()
+    assert row.bar.y() > row.status.y() > row.title.y() > 0
+    qtbot.waitUntil(lambda: row.maximumHeight() > 10_000, timeout=1000)
+    assert row.layout().isEnabled()
+    qtbot.waitUntil(lambda: row.height() == row.sizeHint().height() > 60, timeout=500)
+    row.job.state = State.CANCELLED
+    gone = []
+    row.destroyed.connect(lambda: gone.append(True))
+    window.queue.remove(row.job)
+    assert row.height() > 0
+    qtbot.waitUntil(lambda: bool(gone), timeout=1000)
+    assert not window._rows
+
+
+def test_many_rows_appear_at_once(window):
+    window.queue._paused = True  # only the rows matter here
+    window._enqueue([job(window, str(n)) for n in range(3)])
+    assert all(row.maximumHeight() > 10_000 for row in window._rows.values())
+
+
+def test_progress_glides_forward_and_never_back(window, qtbot):
+    window.queue._paused = True  # only the rows matter here
+    one = job(window, "a")
+    window._enqueue([one])
+    row = window._rows[one]
+    one.state = State.RUNNING
+    one.tracker.fraction = 0.1
+    row.refresh()
+    one.tracker.fraction = 0.6
+    row.refresh()
+    assert row.bar.value() < 600
+    qtbot.waitUntil(lambda: row.bar.value() == 600, timeout=1000)
+    one.tracker.fraction = 0.2
+    row.refresh()
+    assert row.bar.value() == 200
+    one.state = State.CANCELLED
+
+
+def test_button_under_the_mouse_changes_gradually(window, qtbot, monkeypatch):
+    button = window.download_button
+    monkeypatch.setattr(button, "underMouse", lambda: True)
+    shades = set()
+    button._fade.valueChanged.connect(
+        lambda _: shades.add(button.grab().toImage().pixelColor(8, 20).name())
+    )
+    button._fade.run(0.0, 1.0)
+    qtbot.waitUntil(lambda: not button._fade.running, timeout=1000)
+    assert button._hover == 1.0
+    assert len(shades) > 1
+
+
+def test_wheel_over_a_long_queue(window, qtbot):
+    window.queue._paused = True
+    window._enqueue([job(window, str(n)) for n in range(30)])
+    bar = window._rows_view.parent().parent().verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 1000, timeout=1000)
+    gc.collect()
+    view = window._rows_view.parent()
+    place = QPointF(50, 20)
+    QApplication.sendEvent(
+        view,
+        QWheelEvent(
+            place,
+            view.mapToGlobal(place),
+            QPoint(),
+            QPoint(0, -120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        ),
+    )
+    assert bar.value() < 30
+    qtbot.waitUntil(lambda: bar.value() == 60, timeout=1000)

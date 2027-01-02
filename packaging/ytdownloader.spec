@@ -37,6 +37,10 @@ analysis = Analysis(
     datas=[(str(package / "assets"), "ytdownloader/assets")],
     excludes=["tkinter", "PySide6.QtQml", "PySide6.QtQuick"],
 )
+# Parts of Qt that this app never uses: 3D without a graphics card, translations...
+unused = re.compile(r"opengl32sw|qdirect2d|[/\\]translations[/\\]")
+for files in (analysis.binaries, analysis.datas):
+    files[:] = [entry for entry in files if not unused.search(entry[0])]
 executable = EXE(
     PYZ(analysis.pure),
     analysis.scripts,

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0
+
+- Softer movements: pictures fade in, the progress bar glides, rows open and close, the mouse wheel
+  scrolls smoothly and buttons react gradually. Windows' *Animation effects* setting turns them off.
+- On Windows, the tools take 330 MB instead of 475 MB. If the app is already installed, press
+  *Update tools* in *Settings* to get the lighter ffmpeg.
+- On Windows, the app itself is about 25 MB lighter.
+
 ## 1.7.1
 
 - The title and channel of a YouTube video appear at once, without waiting for the full details.

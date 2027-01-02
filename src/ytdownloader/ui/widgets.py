@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from functools import cached_property
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon, QPainter, QPixmap, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -23,8 +24,11 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
+    QStyle,
     QStyledItemDelegate,
+    QStyleOptionButton,
     QStyleOptionViewItem,
+    QStylePainter,
     QVBoxLayout,
     QWidget,
 )
@@ -44,10 +48,12 @@ from ..core.options import (
 )
 from ..core.settings import Settings
 from .downloads import ACTIVE, Job, State
+from .motion import Motion, WheelGlide
 from .thumbnails import Thumbnail, ThumbnailLoader, draw_thumbnail
 
 _LIST_THUMBNAIL = QSize(112, 63)
 _PREVIEW_WIDTHS = 240, 330  # smallest and largest
+_ANY_HEIGHT = 16777215  # QWIDGETSIZE_MAX
 
 
 def label(text: str = "", name: str = "") -> QLabel:
@@ -58,10 +64,46 @@ def label(text: str = "", name: str = "") -> QLabel:
     return widget
 
 
+class Button(QPushButton):
+    """Its look changes gradually under the mouse, which style sheets cannot do."""
+
+    def __init__(self, text: str = "", name: str = "") -> None:
+        super().__init__(text)
+        self.setObjectName(name)
+        self._hover = 0.0
+
+    @cached_property  # most buttons are never pointed at
+    def _fade(self) -> Motion:
+        return Motion(self, self._set_hover, 120)
+
+    def _set_hover(self, hover: float) -> None:
+        self._hover = hover
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self._fade.run(self._hover, 1.0)
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self._fade.run(self._hover, 0.0)
+
+    def paintEvent(self, event) -> None:
+        if self._hover == self.underMouse():
+            super().paintEvent(event)
+            return
+        painter, option = QStylePainter(self), QStyleOptionButton()
+        self.initStyleOption(option)
+        option.state &= ~QStyle.StateFlag.State_MouseOver
+        painter.drawControl(QStyle.ControlElement.CE_PushButton, option)
+        option.state |= QStyle.StateFlag.State_MouseOver
+        painter.setOpacity(self._hover)
+        painter.drawControl(QStyle.ControlElement.CE_PushButton, option)
+
+
 def text_button(text: str, name: str = "flat") -> QPushButton:
     """A button without a frame; its text is aligned with the edge on its right."""
-    button = QPushButton(text)
-    button.setObjectName(name)
+    button = Button(text, name)
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     button.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # a click leaves no focus mark
     return button
@@ -207,13 +249,13 @@ class CollectionView(QFrame):
         self._toggle.clicked.connect(self._toggle_all)
         close = text_button("Close")
         close.clicked.connect(self.closed)
-        self.download = QPushButton()
-        self.download.setObjectName("primary")
+        self.download = Button(name="primary")
         self.download.clicked.connect(self.download_requested)
         self.list = QListWidget()
         self.list.setUniformItemSizes(True)
         self.list.setIconSize(_LIST_THUMBNAIL)
         self.list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        WheelGlide(self.list)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setItemDelegate(_MediaDelegate(loader, self.list))
         loader.loaded.connect(self.list.viewport().update)
@@ -280,11 +322,10 @@ class OptionsPanel(QWidget):
         super().__init__()
         self._settings = settings
         self._media = Media("", "")  # the video these options will apply to, once known
-        self._video = QPushButton("Video")
-        self._audio = QPushButton("Music / audio")
+        self._video = Button("Video", "tab")
+        self._audio = Button("Music / audio", "tab")
         group = QButtonGroup(self)
         for button in (self._video, self._audio):
-            button.setObjectName("tab")
             button.setCheckable(True)
             group.addButton(button)
         (self._audio if settings.kind == Kind.AUDIO else self._video).setChecked(True)
@@ -499,6 +540,7 @@ class JobRow(QFrame):
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
         self.bar.setTextVisible(False)
+        self._glide = Motion(self, self.bar.setValue, 250)
         self.cancel = self._button("Cancel", lambda: self.cancel_requested.emit(job))
         self.retry = self._button("Resume", lambda: self.retry_requested.emit(job))
         self.details = self._button("Details", self._show_details)
@@ -524,6 +566,39 @@ class JobRow(QFrame):
             button.setObjectName("quiet")
         job.changed.connect(self.refresh)
         self.refresh()
+
+    def appear(self) -> None:
+        """Open up instead of pushing the other rows at once."""
+        self.parentWidget().layout().activate()  # gives the row its full size
+        opening = self._resizing()
+        opening.finished.connect(self._settle)
+        opening.run(0, self.sizeHint().height())
+
+    def leave(self) -> None:
+        """Close, then go away for good."""
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        closing = self._resizing()
+        closing.finished.connect(self.deleteLater)
+        closing.run(self.height(), 0)
+
+    def _resizing(self) -> Motion:
+        self._arrange_whole()
+        return Motion(self, self.setMaximumHeight)
+
+    def _arrange_whole(self) -> None:
+        """Keep the content at its full size, to be uncovered rather than squeezed."""
+        layout = self.layout()
+        layout.setEnabled(True)
+        layout.update()
+        layout.activate()  # takes what was just shown or hidden into account
+        top, height = self.contentsRect().top(), layout.sizeHint().height()
+        layout.setGeometry(QRect(0, top, self.width(), height))
+        layout.setEnabled(False)
+
+    def _settle(self) -> None:
+        self.setMaximumHeight(_ANY_HEIGHT)
+        self.layout().setEnabled(True)
+        self.layout().activate()
 
     def _buttons(self) -> tuple[QPushButton, ...]:
         return self.cancel, self.retry, self.details, self.open, self.folder, self.remove
@@ -552,13 +627,25 @@ class JobRow(QFrame):
         length = 0 if state is State.RUNNING and not job.tracker.fraction else 1000
         if self.bar.maximum() != length:
             self.bar.setRange(0, length)
-        self.bar.setValue(round(job.tracker.fraction * 1000))
+        self._show_progress(round(job.tracker.fraction * 1000))
         names = {State.FAILED: "error", State.RUNNING: "status"}
         name = names.get(state, "detail")
         if self.status.objectName() != name:
             self.status.setObjectName(name)
             self.status.style().polish(self.status)
         self.status.set_text(self._status_text())
+        if not self.layout().isEnabled():
+            self._arrange_whole()
+
+    def _show_progress(self, value: int) -> None:
+        shown = self.bar.value()
+        if self._glide.running and value == self._glide.endValue():
+            return
+        if self.bar.isVisible() and 0 <= shown < value:
+            self._glide.run(shown, value)
+        else:
+            self._glide.stop()
+            self.bar.setValue(value)
 
     def _status_text(self) -> str:
         job, tracker = self.job, self.job.tracker

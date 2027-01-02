@@ -49,6 +49,7 @@ from ..core.store import History, load_queue, save_queue
 from ..core.updates import RELEASES, install_update, updatable_file
 from .background import EngineInstaller, QuickDetails
 from .downloads import DownloadQueue, Job, State
+from .motion import WheelGlide
 from .notifier import Notifier, summary
 from .process import Lookup, lookup_command, waiting_command
 from .settings_dialog import SettingsDialog
@@ -56,6 +57,7 @@ from .theme import SCROLL_BAR, apply_theme, paint_title_bar
 from .thumbnails import Logo, ThumbnailLoader
 from .updater import Updater
 from .widgets import (
+    Button,
     CollectionView,
     ElidedLabel,
     JobRow,
@@ -158,8 +160,7 @@ class MainWindow(QMainWindow):
         self.url.textEdited.connect(self._on_edited)
         paste = text_button("Paste")
         paste.clicked.connect(lambda: self._receive(QGuiApplication.clipboard().text()))
-        self.download_button = QPushButton("Download")
-        self.download_button.setObjectName("primary")
+        self.download_button = Button("Download", "primary")
         self.download_button.clicked.connect(self.submit)
         settings = text_button("Settings")
         settings.clicked.connect(self._open_settings)
@@ -235,6 +236,7 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(self._rows_view)
+        WheelGlide(scroll)
         # The scroll bar takes its place in the margin, so that the rows never move.
         bar = scroll.verticalScrollBar()
         bar.rangeChanged.connect(lambda _low, high: self._leave_room(SCROLL_BAR if high else 0))
@@ -580,6 +582,8 @@ class MainWindow(QMainWindow):
     def _enqueue(self, jobs: list[Job]) -> None:
         self.options.reset_clip()
         added = self._in_bulk(lambda: self.queue.add(*jobs))
+        if added == 1 and self._rows_view.isVisible():
+            self._rows[self.queue.jobs[-1]].appear()
         if added < len(jobs):
             self._set_notice("Items already in the queue were skipped.")
 
@@ -620,15 +624,18 @@ class MainWindow(QMainWindow):
         row.retry_requested.connect(self.queue.retry)
         row.remove_requested.connect(self.queue.remove)
         self._rows[job] = row
-        self._rows_layout.insertWidget(self._rows_layout.count() - 1, row)
+        self._rows_layout.insertWidget(self._rows_layout.count() - 2, row)  # above `empty`
 
     def _remove_row(self, job: Job) -> None:
         if job is self._followed:
             self._followed = None
             self._start_prefetch()
         row = self._rows.pop(job)
-        self._rows_layout.removeWidget(row)
-        row.deleteLater()
+        if self._rows_view.isVisible():
+            row.leave()
+        else:  # many at once
+            self._rows_layout.removeWidget(row)
+            row.deleteLater()
 
     # --- Notifications ----------------------------------------------------------------------
 

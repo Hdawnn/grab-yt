@@ -15,6 +15,7 @@ def make_zip(content: bytes, name="tool") -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as bundle:
         bundle.writestr(f"folder/{name}", content)
+        bundle.writestr("folder/shared.dll", b"x")
         bundle.writestr("folder/unused", b"x")
     return buffer.getvalue()
 
@@ -39,7 +40,7 @@ def site(monkeypatch):
 
 @pytest.fixture
 def engine(tmp_path):
-    tool = Tool("tool", "https://t", "a.zip", "sums", ("tool",), only_executables=True)
+    tool = Tool("tool", "https://t", "a.zip", "sums", ("tool",), kept=("tool", "*.dll"))
     return Engine(tmp_path / "tools", tools={"tool": tool})
 
 
@@ -63,6 +64,12 @@ def test_supported_platforms(target):
     assert all(tool.base_url.startswith("https://github.com/") for tool in tools.values())
 
 
+def test_ffmpeg_for_windows_comes_with_its_libraries():
+    ffmpeg = tools_for("Windows", "AMD64")["ffmpeg"]
+    assert "shared" in ffmpeg.archive
+    assert "*.dll" in ffmpeg.kept
+
+
 def test_unsupported_platform():
     with pytest.raises(EngineError):
         tools_for("Darwin", "arm64")
@@ -76,6 +83,7 @@ def test_install_then_update_then_cleanup(site, engine):
     assert engine.missing() == []
     old = engine._executable("tool")
     assert old.read_bytes() == b"v1"
+    assert (old.parent / "shared.dll").exists()
     assert not (old.parent / "unused").exists()
 
     site(b"v2")

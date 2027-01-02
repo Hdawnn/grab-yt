@@ -64,8 +64,8 @@ tar xzf grab-yt-linux-x64.tar.gz && ./install.sh
 
 ### First launch
 
-The app downloads its tools once: about 150 MB, then 500 MB on disk. An ffmpeg already installed on
-Linux is reused.
+The app downloads its tools once: about 160 MB, then 330 MB on disk on Windows and
+540 MB on Linux. An ffmpeg already installed on Linux is reused.
 
 ### Updating
 

@@ -8,6 +8,7 @@ import queue
 import threading
 import time
 from collections import OrderedDict
+from functools import cached_property
 
 from PySide6.QtCore import QBuffer, QByteArray, QObject, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
@@ -24,6 +25,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from ..core.engine import EngineError, open_url
+from .motion import Motion
 
 _MAX_BYTES = 8 << 20
 _MAX_SIZE = QSize(640, 640)
@@ -117,17 +119,26 @@ class Thumbnail(QWidget):
         self._urls: tuple[str, ...] = ()
         self._badge = ""
         self._playable = False
+        self._drawn: QPixmap | None = None
+        self._replaced: QPixmap | None = None  # under the new picture while it appears
+        self._opacity = 1.0
         self.set_width(width)
         loader.loaded.connect(self._on_loaded)
+
+    @cached_property
+    def _fade(self) -> Motion:
+        return Motion(self, self._set_opacity, 200)
 
     def set_width(self, width: int) -> None:
         self.setFixedSize(width, width * 9 // 16)
 
     def show_picture(self, *urls: str, badge: str = "") -> None:
         """Show the first address that works, in order of preference."""
-        if (urls, badge) != (self._urls, self._badge):
-            self._urls, self._badge = urls, badge
-            self.update()
+        self._badge = badge
+        if urls != self._urls:
+            self._urls = urls
+            self._change()
+        self.update()
 
     def set_playable(self, playable: bool) -> None:
         if playable != self._playable:
@@ -140,15 +151,28 @@ class Thumbnail(QWidget):
 
     def _on_loaded(self, url: str) -> None:
         if url in self._urls:
-            self.update()
+            self._change()
+
+    def _change(self) -> None:
+        if self.isVisible():
+            self._replaced = self._drawn
+            self._fade.run(0.0, 1.0)
+
+    def _set_opacity(self, opacity: float) -> None:
+        self._opacity = opacity
+        self.update()
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
-        draw_thumbnail(
-            painter, QRectF(self.rect()), self._loader.get(*self._urls), self._badge, self.palette()
-        )
+        area, palette = QRectF(self.rect()), self.palette()
+        self._drawn = self._loader.get(*self._urls)
+        if self._opacity < 1 and self._drawn is not self._replaced:
+            draw_thumbnail(painter, area, self._replaced, "", palette)
+            painter.setOpacity(self._opacity)
+        draw_thumbnail(painter, area, self._drawn, self._badge, palette)
+        painter.setOpacity(1)
         if self._playable and self.underMouse():
-            _draw_play(painter, QRectF(self.rect()))
+            _draw_play(painter, area)
 
     def enterEvent(self, event) -> None:
         super().enterEvent(event)
